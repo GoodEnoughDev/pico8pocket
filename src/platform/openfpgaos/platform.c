@@ -128,6 +128,9 @@ unavailable:
  * set_native_video_mode() only keeps 128x128 when caps report it. */
 static void declare_scaler_slots(void) {
 #ifdef OF_VIDEO_SCALER_SLOT_T_DEFINED
+    /* The table below and dist/core/video.json both list exactly 8 slots. */
+    _Static_assert(OF_VIDEO_SCALER_SLOTS == 8,
+                   "scaler slot table must match dist/core/video.json");
     static const of_video_scaler_slot_t slots[OF_VIDEO_SCALER_SLOTS] = {
         {320, 240}, {320, 200}, {320, 224}, {320, 256},
         {320, 288}, {400, 300},
