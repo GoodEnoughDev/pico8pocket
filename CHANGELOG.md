@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.1.2 — 2026-12-01
+
+- On runtimes with a writable scaler slot table (`pocket-runtime-ca45759`,
+  shipped with this core), AUTO and 2X show the PICO-8 screen at exact 11x
+  scale through a 128x128 scaler slot, instead of 2x into 320x288 (10x).
+  1X keeps the small centred image. (#61)
+- `pack()` exists, so carts such as Detris no longer stop at their first
+  landing, and `tline()` is faster (Suika Demake). (#92)
 - The `@`, `%` and `$` peek operators read the current screen, like
   `peek()`, `peek2()` and `peek4()`. They used to return the screen as it was
   at the last `peek()` call. Their reads past 0xffff wrap to 0x0000, so

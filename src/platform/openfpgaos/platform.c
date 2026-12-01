@@ -18,12 +18,18 @@
 
 #define P8P_SAFE_VIDEO_WIDTH 320
 #define P8P_SAFE_VIDEO_HEIGHT 288
+/* Runtimes with a 1:1 128x128 scaler slot let the Pocket integer-scale the
+ * PICO-8 screen to 11x (1408x1408) instead of our 2x into 320x288 (10x). */
+#define P8P_NATIVE_VIDEO_WIDTH P8P_SCREEN_WIDTH
+#define P8P_NATIVE_VIDEO_HEIGHT P8P_SCREEN_HEIGHT
 
 static uint8_t logical_framebuffer[P8P_SCREEN_WIDTH * P8P_SCREEN_HEIGHT];
 static of_video_mode_t active_mode;
 static int audio_ring_capacity;
 static int16_t audio_buffer[1024 * 2];
 static unsigned requested_scale;
+static int native_video;
+static int native_video_unavailable;
 static unsigned audio_volume = 100;
 static int audio_paused;
 static int audio_gain_q15 = 32768;
@@ -58,33 +64,86 @@ static void install_palette(void) {
     }
 }
 
-static int set_video_mode(void) {
+static int set_video_geometry(uint16_t width, uint16_t height) {
     of_video_mode_t requested;
     of_video_mode_t normalized;
 
     memset(&requested, 0, sizeof(requested));
-    requested.width = P8P_SAFE_VIDEO_WIDTH;
-    requested.height = P8P_SAFE_VIDEO_HEIGHT;
-    requested.stride = P8P_SAFE_VIDEO_WIDTH;
+    requested.width = width;
+    requested.height = height;
+    requested.stride = width;
     requested.color_mode = OF_VIDEO_MODE_8BIT;
     if (of_video_check_mode(&requested, &normalized) != 0 ||
-        normalized.width != P8P_SAFE_VIDEO_WIDTH ||
-        normalized.height != P8P_SAFE_VIDEO_HEIGHT ||
+        normalized.width != width ||
+        normalized.height != height ||
         normalized.color_mode != OF_VIDEO_MODE_8BIT ||
         of_video_set_mode(&normalized) != 0)
         return -1;
 
     of_video_get_mode(&active_mode);
-    if (active_mode.width != P8P_SAFE_VIDEO_WIDTH ||
-        active_mode.height != P8P_SAFE_VIDEO_HEIGHT ||
+    if (active_mode.width != width ||
+        active_mode.height != height ||
         active_mode.color_mode != OF_VIDEO_MODE_8BIT)
         return -1;
     install_palette();
     return 0;
 }
 
+static int set_video_mode(void) {
+    /* Clear the flag only once 320x288 is really active: a failed switch
+     * leaves the previous (possibly 128x128) mode in place. */
+    int result = set_video_geometry(P8P_SAFE_VIDEO_WIDTH, P8P_SAFE_VIDEO_HEIGHT);
+    if (result == 0)
+        native_video = 0;
+    return result;
+}
+
+/* Try the 128x128 scaler slot.  Any size without a slot of its own falls
+ * back to slot 0 and is stretched (the cropped image seen on hardware), so
+ * keep it only when the runtime reports a matching physical scanout. */
+static int set_native_video_mode(void) {
+    of_video_caps_t caps;
+
+    if (set_video_geometry(P8P_NATIVE_VIDEO_WIDTH, P8P_NATIVE_VIDEO_HEIGHT) != 0)
+        goto unavailable;
+    memset(&caps, 0, sizeof(caps));
+    of_video_get_caps(&caps);
+    if (caps.physical_width != P8P_NATIVE_VIDEO_WIDTH ||
+        caps.physical_height != P8P_NATIVE_VIDEO_HEIGHT)
+        goto unavailable;
+    native_video = 1;
+    return 0;
+
+unavailable:
+    if (set_video_mode() != 0)
+        return -2; /* still not 320x288: let a later scale change retry */
+    /* Do not probe again on every settings save. */
+    native_video_unavailable = 1;
+    return -1;
+}
+
+/* Declare our scaler slots (must match dist/core/video.json).  Runtimes
+ * with a writable slot table then emit a real 128x128 raster for slot 6;
+ * older ones return -1 and keep their fixed table, which is fine because
+ * set_native_video_mode() only keeps 128x128 when caps report it. */
+static void declare_scaler_slots(void) {
+#ifdef OF_VIDEO_SCALER_SLOT_T_DEFINED
+    /* The table below and dist/core/video.json both list exactly 8 slots. */
+    _Static_assert(OF_VIDEO_SCALER_SLOTS == 8,
+                   "scaler slot table must match dist/core/video.json");
+    static const of_video_scaler_slot_t slots[OF_VIDEO_SCALER_SLOTS] = {
+        {320, 240}, {320, 200}, {320, 224}, {320, 256},
+        {320, 288}, {400, 300},
+        {P8P_NATIVE_VIDEO_WIDTH, P8P_NATIVE_VIDEO_HEIGHT},
+        {640, 480},
+    };
+    (void)of_video_set_scaler_slots(slots, OF_VIDEO_SCALER_SLOTS);
+#endif
+}
+
 int p8p_platform_init(void) {
     of_video_init();
+    declare_scaler_slots();
     /*
      * The current openfpgaOS Pocket bitstream has a proven 320x288 scanout
      * path.  Requesting 128x128 changes the software framebuffer geometry,
@@ -289,10 +348,21 @@ void p8p_platform_audio_set_volume(unsigned percent) {
 }
 
 unsigned p8p_platform_set_scale(unsigned scale) {
+    int want_native;
+
     if (scale > 2)
         scale = 2;
-    if (requested_scale != scale) {
+    /* AUTO and 2X use the 128x128 slot when the runtime has one; 1X keeps
+     * the small centred image, which only the 320x288 mode can show. */
+    want_native = scale != 1 && !native_video_unavailable;
+    if (requested_scale != scale || want_native != native_video) {
         requested_scale = scale;
+        if (want_native != native_video) {
+            if (want_native)
+                (void)set_native_video_mode();
+            else
+                (void)set_video_mode();
+        }
         of_video_clear(0);
     }
     return requested_scale;

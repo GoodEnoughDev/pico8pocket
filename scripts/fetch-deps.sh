@@ -22,16 +22,16 @@ DIABLO_PATHS=(src/sdk tools)
 # The openfpgaOS fork with native Pocket save states and sleep/wake.  Its API
 # headers replace Diablo's; the rest of Diablo's SDK is unchanged by the fork.
 FORK_URL="https://github.com/zenibako/openfpgaCore.git"
-FORK_COMMIT="19d9d50ceec15771b16386456c4a3a22c355f0a5"
+FORK_COMMIT="ca45759b2b26a22b546eca32349102d738ea713d"
 FORK_PATHS=(src/firmware/api)
 # Pocket runtime published from that commit. The loader, OS and bitstream
 # must come from the same build: the bitstream contains the OS's .fasttext
 # and bootloader BRAM image as well as the FPGA logic.
-RUNTIME_URL="https://github.com/zenibako/openfpgaCore/releases/download/pocket-runtime-19d9d50"
+RUNTIME_URL="https://github.com/zenibako/openfpgaCore/releases/download/pocket-runtime-ca45759"
 RUNTIME_FILES=(os20.rbf_r os.bin loader.bin)
 RUNTIME_SHA256=(
-    "94d3f547d741a6929835e86dc73aa2ff46e069cddfaadb103206df49de5282c4"
-    "da2cd963a38ee52460688c975433f55a0a5f84759db5237a583fda6c955c96f3"
+    "9af3feb7a353c86348e3375bf84ed45e0f5a97f603f554cbe68ae7f58c50ed8b"
+    "016bcd22002327b1d864c7df0d1313f6a9e34cc874696729fa1f65f33fd97fb6"
     "fc1f8d37eb0fb322006b4428f0b59d2801c9b74978bd3f24103f5f9bbfca3c99"
 )
 FAKE08_URL="https://github.com/jtothebell/fake-08.git"
