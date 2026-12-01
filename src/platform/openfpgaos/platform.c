@@ -115,9 +115,11 @@ static int set_native_video_mode(void) {
     return 0;
 
 unavailable:
+    if (set_video_mode() != 0)
+        return -2; /* still not 320x288: let a later scale change retry */
     /* Do not probe again on every settings save. */
     native_video_unavailable = 1;
-    return set_video_mode() == 0 ? -1 : -2;
+    return -1;
 }
 
 /* Declare our scaler slots (must match dist/core/video.json).  Runtimes
