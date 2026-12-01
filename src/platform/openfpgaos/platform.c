@@ -90,8 +90,12 @@ static int set_video_geometry(uint16_t width, uint16_t height) {
 }
 
 static int set_video_mode(void) {
-    native_video = 0;
-    return set_video_geometry(P8P_SAFE_VIDEO_WIDTH, P8P_SAFE_VIDEO_HEIGHT);
+    /* Clear the flag only once 320x288 is really active: a failed switch
+     * leaves the previous (possibly 128x128) mode in place. */
+    int result = set_video_geometry(P8P_SAFE_VIDEO_WIDTH, P8P_SAFE_VIDEO_HEIGHT);
+    if (result == 0)
+        native_video = 0;
+    return result;
 }
 
 /* Try the 128x128 scaler slot.  Any size without a slot of its own falls
