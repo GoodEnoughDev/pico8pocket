@@ -7,8 +7,8 @@
             "description": "PICO-8 player on openfpgaOS",
             "author": "zenibako",
             "url": "https://github.com/zenibako/pico8pocket",
-            "version": "0.1.1",
-            "date_release": "2026-11-21"
+            "version": "0.1.2",
+            "date_release": "2026-12-01"
         },
         "framework": {
             "target_product": "Analogue Pocket",
