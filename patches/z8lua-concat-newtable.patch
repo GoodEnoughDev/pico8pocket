@@ -7,7 +7,8 @@ intern, a hash-chain walk and a later free.  The operands are the
 compiler's temporaries, so not converting them in place is not visible.
 
 A table constructor sizes the table luaH_new just made with luaH_sizenew,
-which skips luaH_resize's re-insertion walk over the empty table.
+which skips luaH_resize's re-insertion walk over the empty table.  It is
+kept out of line so the BRAM-resident dispatch loop does not grow.
 
 Bunny Survivor busy wave (tools/rv32-profile): 2.94M -> 2.82M RV32
 instructions per frame; framebuffer hash unchanged.
@@ -103,7 +104,7 @@ instructions per frame; framebuffer hash unchanged.
        vmcase(OP_SELF,
 --- a/ltable.c
 +++ b/ltable.c
-@@ -334,6 +334,20 @@
+@@ -334,6 +334,23 @@
  }
  
  
@@ -113,6 +114,9 @@ instructions per frame; framebuffer hash unchanged.
 +** nothing to re-insert and the dummy node needs no free.  The caller has
 +** already anchored t on the stack.
 +*/
++/* Not inlined: luaV_execute's dispatch loop lives in the Pocket's 14 KB
++** of BRAM, and a constructor's allocation is not worth space there. */
++__attribute__((noinline))
 +void luaH_sizenew (lua_State *L, Table *t, int nasize, int nhsize) {
 +  if (nasize > 0)
 +    setarrayvector(L, t, nasize);
