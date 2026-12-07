@@ -341,7 +341,8 @@ static void lua_pool_give(void *pointer, size_t size) {
     lua_pool_free[index] = block;
 }
 
-static void *lua_pool_alloc(void *, void *pointer, size_t old_size,
+/* Also called directly by luaM_realloc_ in the Pocket build (LUAI_ALLOC). */
+void *p8p_lua_alloc(void *, void *pointer, size_t old_size,
                             size_t new_size) {
     if (!pointer) {
         /* old_size is a type tag here, not a size. */
@@ -4309,7 +4310,7 @@ extern "C" int p8p_runtime_load_context(p8p_runtime_t *runtime,
     runtime->target_fps = 30;  /* until _set_fps or the main loop */
     runtime->buttons = runtime->previous_buttons = runtime->frame_buttons = 0;
     memset(runtime->held_frames, 0, sizeof(runtime->held_frames));
-    runtime->lua = lua_newstate(lua_pool_alloc, NULL);
+    runtime->lua = lua_newstate(p8p_lua_alloc, NULL);
     if (runtime->lua) {
         lua_atpanic(runtime->lua, lua_pool_panic);
         lua_gc(runtime->lua, LUA_GCSETPAUSE, P8P_LUA_GC_PAUSE);

@@ -19,6 +19,12 @@ union TString;
  * dispatch loop. */
 #define LUAI_VM_HOT OF_FASTTEXT
 
+/* luaM_realloc_ calls the runtime's pool allocator directly
+ * (patches/z8lua-direct-alloc.patch). */
+#include <stddef.h>
+void *p8p_lua_alloc(void *ud, void *pointer, size_t old_size, size_t new_size);
+#define LUAI_ALLOC p8p_lua_alloc
+
 OF_FASTTEXT void luaV_execute(struct lua_State *lua);
 OF_FASTTEXT int luaD_precall(struct lua_State *lua, struct lua_TValue *function,
                              int result_count);

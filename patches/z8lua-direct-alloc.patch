@@ -1,0 +1,45 @@
+Call the allocator directly when LUAI_ALLOC names it.
+
+The Pocket build defines LUAI_ALLOC as the runtime's pool allocator
+(include/p8p/vm_fasttext.h), so luaM_realloc_ no longer goes through the
+g->frealloc pointer and LTO can inline the pool's free-list fast path.
+Host builds leave it undefined and keep lua_Alloc semantics.
+
+--- a/lmem.c
++++ b/lmem.c
+@@ -69,6 +69,19 @@
+ 
+ 
+ 
++
++/*
++** Pico8Pocket: with LUAI_ALLOC defined (the Pocket build, by
++** include/p8p/vm_fasttext.h) every state allocates through that function
++** directly, so LTO can inline the pool's fast path instead of calling
++** through g->frealloc.
++*/
++#ifdef LUAI_ALLOC
++#define callalloc(g,b,o,n)	LUAI_ALLOC((g)->ud, b, o, n)
++#else
++#define callalloc(g,b,o,n)	(*(g)->frealloc)((g)->ud, b, o, n)
++#endif
++
+ /*
+ ** generic allocation routine.
+ */
+@@ -81,13 +94,13 @@
+   if (nsize > realosize && g->gcrunning)
+     luaC_fullgc(L, 1);  /* force a GC whenever possible */
+ #endif
+-  newblock = (*g->frealloc)(g->ud, block, osize, nsize);
++  newblock = callalloc(g, block, osize, nsize);
+   if (newblock == NULL && nsize > 0) {
+     api_check(L, nsize > realosize,
+                  "realloc cannot fail when shrinking a block");
+     if (g->gcrunning) {
+       luaC_fullgc(L, 1);  /* try to free some memory... */
+-      newblock = (*g->frealloc)(g->ud, block, osize, nsize);  /* try again */
++      newblock = callalloc(g, block, osize, nsize);  /* try again */
+     }
+     if (newblock == NULL)
+       luaD_throw(L, LUA_ERRMEM);
