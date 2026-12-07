@@ -37,9 +37,9 @@ build)
         sources+=("$Z/$n.c")
     done
     cd "$PROJECT_ROOT"
-    g++ -x c++ -std=c++17 -O2 -fwrapv -DP8P_RUNTIME_DEBUG -w '-Dluai_makeseed()=0u' \
+    g++ -x c++ -std=c++17 -O2 -fwrapv -DP8P_INLINER -DP8P_RUNTIME_DEBUG -w '-Dluai_makeseed()=0u' \
         -Iinclude -I"$Z" -I"$M" tools/compat_scan.cpp src/runtime/runtime.cpp \
-        src/runtime/palette_fast.cpp src/runtime/vm_delegate.cpp \
+        src/runtime/palette_fast.cpp src/runtime/vm_delegate.cpp src/runtime/vm_inline.cpp \
         src/runtime/audio.c src/runtime/audio_coproc.c src/runtime/cart.c src/runtime/cart_png.c \
         src/runtime/bbs.c src/app/multicart.c \
         "${sources[@]}" "$M/miniz.c" -lm -o "$out"

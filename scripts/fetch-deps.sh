@@ -62,6 +62,7 @@ Z8LUA_PATCHES=(
     "$PROJECT_ROOT/patches/z8lua-ophist.patch"
     "$PROJECT_ROOT/patches/z8lua-concat-cache.patch"
     "$PROJECT_ROOT/patches/z8lua-direct-alloc.patch"
+    "$PROJECT_ROOT/patches/z8lua-inliner-hooks.patch"
 )
 
 fetch_one() {

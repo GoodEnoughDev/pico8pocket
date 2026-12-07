@@ -35,6 +35,7 @@ SRCS_CXX := \
 	$(PROJECT_ROOT)/src/runtime/runtime.cpp \
 	$(PROJECT_ROOT)/src/runtime/palette_fast.cpp \
 	$(PROJECT_ROOT)/src/runtime/vm_delegate.cpp \
+	$(PROJECT_ROOT)/src/runtime/vm_inline.cpp \
 	$(SDK_DIR)/of_cxxabi.cpp \
 	$(Z8LUA_GENERATED)
 

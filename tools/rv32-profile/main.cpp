@@ -56,6 +56,7 @@ int main() {
         puts("setup expression failed");
         return 4;
     }
+    if (SETUP[0]) printf("setup returned %d\n", value);
 #ifdef P8P_EXPERIMENT
     install_experiment(rt);
 #endif

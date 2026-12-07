@@ -28,7 +28,7 @@ with open(sys.argv[2], "w") as out:
 PY
 ARCH="-march=rv32imafc -mabi=ilp32f"
 SPECS="--specs=picolibc.specs"
-COMMON="$ARCH $SPECS -O3 -g -flto -fomit-frame-pointer -ffunction-sections -fdata-sections -falign-functions=64 -falign-loops=64 -fno-tree-loop-distribute-patterns -D_GNU_SOURCE -w -I$P/include -I$P/.deps/openfpgaos-sdk/src/sdk/include -I$P/.deps/fake-08/libs/miniz -DP8P_RUNTIME_DEBUG ${OPHIST:+-DP8P_OPHIST} ${AUDIO:+-DP8P_PROFILE_AUDIO} ${EXPERIMENT:+-DP8P_EXPERIMENT=experiment_$EXPERIMENT.inc} -include $HERE/types_fix.h"
+COMMON="$ARCH $SPECS -O3 -g -flto -fomit-frame-pointer -ffunction-sections -fdata-sections -falign-functions=64 -falign-loops=64 -fno-tree-loop-distribute-patterns -D_GNU_SOURCE -w -I$P/include -I$P/.deps/openfpgaos-sdk/src/sdk/include -I$P/.deps/fake-08/libs/miniz -DP8P_RUNTIME_DEBUG ${OPHIST:+-DP8P_OPHIST} ${AUDIO:+-DP8P_PROFILE_AUDIO} ${EXPERIMENT:+-DP8P_EXPERIMENT=experiment_$EXPERIMENT.inc} ${INLINE_DEBUG:+-DP8P_INLINE_DEBUG} -include $HERE/types_fix.h"
 CXX="$COMMON -fwrapv -DLUA_USE_LONGJMP -std=c++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics -include $P/include/p8p/vm_fasttext.h -I$Z -I$P/src/compat/cxx"
 setup_escaped="$(printf '%s' "$SETUP" | sed 's/\\/\\\\/g; s/"/\\"/g')"
 rm -f "$OUT"/obj/*.o
@@ -40,6 +40,7 @@ riscv64-unknown-elf-g++ $CXX -c "$P/src/runtime/runtime.cpp" -o "$OUT/obj/runtim
 # Match the production leaf boundary after the runtime source split.
 riscv64-unknown-elf-g++ $CXX -fno-lto -c "$P/src/runtime/palette_fast.cpp" -o "$OUT/obj/palette_fast.o" &
 riscv64-unknown-elf-g++ $CXX -fno-lto -c "$P/src/runtime/vm_delegate.cpp" -o "$OUT/obj/vm_delegate.o" &
+riscv64-unknown-elf-g++ $CXX -fno-lto -c "$P/src/runtime/vm_inline.cpp" -o "$OUT/obj/vm_inline.o" &
 riscv64-unknown-elf-g++ $CXX -I"$OUT" "-DSETUP=\"$setup_escaped\"" -DWARM="$WARM" -DFRAMES="$FRAMES" \
     -c "$HERE/main.cpp" -o "$OUT/obj/main.o" &
 for n in audio audio_coproc cart cart_png; do
