@@ -141,7 +141,8 @@ bool is_env_name(TString *s) {
 // Can 'g' be copied into a caller whose _ENV holds 'env'?
 bool inlinable(LClosure *g, const TValue *env, int nargs) {
     Proto *q = g->p;
-    if (q->is_vararg || q->sizep != 0 || q->numparams != nargs ||
+    // Fewer arguments than parameters is fine: the rest start as nil.
+    if (q->is_vararg || q->sizep != 0 || q->numparams < nargs ||
         q->sizecode > kMaxCalleeCode || q->sizecode < 1)
         return false;
     if (g->nupvalues > 1) return false;
@@ -598,11 +599,13 @@ struct Rewriter {
     // Copy callee 'g' at a call site: R = function register, want = results
     // wanted (0 or 1).  Appends to 'out'; returns false (and leaves 'out'
     // and 'k' as they were) if something cannot be encoded.
-    bool emit_body(Code &out, LClosure *g, int R, int want, int line, Fixes &tolocal,
-                   int *endlabels, int &nend) {
+    bool emit_body(Code &out, LClosure *g, int R, int nargs, int want, int line,
+                   Fixes &tolocal, int *endlabels, int &nend) {
         Proto *q = g->p;
         int base = R + 1;
         int startn = out.n, startk = k.n;
+        if (nargs < q->numparams)  // missing arguments are nil
+            out.push(CREATE_ABC(OP_LOADNIL, base + nargs, q->numparams - nargs - 1, 0), line);
         int *map = (int *)malloc(sizeof(int) * (q->sizecode + 1));
         Fixes inner;
         bool ok = map != nullptr;
@@ -779,7 +782,7 @@ struct Rewriter {
                     int guardjmp = out.n - 1;
                     int ends[kMaxCalleeCode + 2], nend = 0;
                     Fixes unused;
-                    if (out.ok && emit_body(out, g, R, want, in.line[pc], unused, ends, nend)) {
+                    if (out.ok && emit_body(out, g, R, GETARG_B(i) - 1, want, in.line[pc], unused, ends, nend)) {
                         int end = out.n;
                         for (int e = 0; e < nend; ++e)
                             SETARG_sBx(out.ins[ends[e]], end - (ends[e] + 1));
