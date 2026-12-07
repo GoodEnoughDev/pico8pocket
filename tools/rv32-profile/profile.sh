@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
 # RV32 instruction profile of a cart, built with the Pocket's compiler flags
 # and run under qemu-riscv32 (picolibc, no OS).  Counts the instructions the
-# Pocket CPU would execute per frame, per function, and simulates its 8 KB
+# Pocket CPU would execute per frame, per function, and simulates its
 # instruction cache (code in .app_fasttext runs from BRAM and bypasses it).
 #
-#   tools/rv32-profile/profile.sh CART [SETUP_LUA] [WARM_FRAMES] [FRAMES]
+#   [QUICK=1] tools/rv32-profile/profile.sh CART [SETUP_LUA] [WARM_FRAMES] [FRAMES]
 #
 # SETUP_LUA is evaluated after load, e.g. to jump to a level:
 #   "(function() goto_level(2) level_intro=0 return 1 end)()"
 # Needs riscv64-unknown-elf-gcc with picolibc, qemu-riscv32 and make deps.
+# Set P8P_QEMU to a plugin-enabled qemu-riscv32 for a run in seconds.
 # memset/memcpy come from picolibc here and are slower than the SDK's musl.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 P="$(cd "$HERE/../.." && pwd)"
 CART="$(realpath "$1")"; SETUP="${2:-}"; WARM="${3:-30}"; FRAMES="${4:-20}"
 Z="$P/.deps/fake-08/libs/z8lua"
-OUT="$P/build/rv32-profile"
+OUT="${P8P_PROFILE_OUT:-$P/build/rv32-profile}"  # separate dirs run in parallel
 mkdir -p "$OUT/obj"
 python3 -I - "$CART" "$OUT/cart_data.h" <<'PY'
 import sys
@@ -27,7 +28,7 @@ with open(sys.argv[2], "w") as out:
 PY
 ARCH="-march=rv32imafc -mabi=ilp32f"
 SPECS="--specs=picolibc.specs"
-COMMON="$ARCH $SPECS -O3 -flto -fomit-frame-pointer -ffunction-sections -fdata-sections -falign-functions=64 -falign-loops=64 -fno-tree-loop-distribute-patterns -D_GNU_SOURCE -w -I$P/include -I$P/.deps/openfpgaos-sdk/src/sdk/include -I$P/.deps/fake-08/libs/miniz -DP8P_RUNTIME_DEBUG -include $HERE/types_fix.h"
+COMMON="$ARCH $SPECS -O3 -g -flto -fomit-frame-pointer -ffunction-sections -fdata-sections -falign-functions=64 -falign-loops=64 -fno-tree-loop-distribute-patterns -D_GNU_SOURCE -w -I$P/include -I$P/.deps/openfpgaos-sdk/src/sdk/include -I$P/.deps/fake-08/libs/miniz -DP8P_RUNTIME_DEBUG ${OPHIST:+-DP8P_OPHIST} -include $HERE/types_fix.h"
 CXX="$COMMON -fwrapv -DLUA_USE_LONGJMP -std=c++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics -include $P/include/p8p/vm_fasttext.h -I$Z -I$P/src/compat/cxx"
 setup_escaped="$(printf '%s' "$SETUP" | sed 's/\\/\\\\/g; s/"/\\"/g')"
 rm -f "$OUT"/obj/*.o
@@ -55,13 +56,43 @@ cc -O2 -o "$OUT/icsim" "$HERE/icsim.c"
 } 2> "$OUT/build.log" || { cat "$OUT/build.log" >&2; exit 1; }
 [[ -x "$OUT/sim" ]] || { cat "$OUT/build.log" >&2; exit 1; }
 B="$OUT/sim"
+# OPHIST=1 with QUICK=1 also prints per-frame opcode and opcode-pair counts.
+# QUICK=1 only runs the cart and prints the framebuffer hash (seconds, not
+# minutes), to check a change before profiling it.
+# P8P_QEMU may name a qemu-riscv32 built with --enable-plugins; its build
+# tree's include/qemu/qemu-plugin.h is found next to it.
+QEMU="${P8P_QEMU:-qemu-riscv32}"
+if [[ "${QUICK:-}" == 1 ]]; then "$QEMU" "$B"; exit; fi
 riscv64-unknown-elf-nm -S -n --defined-only "$B" |
     awk 'NF==4 && ($3=="t"||$3=="T"){print $1, $2, $4}' > "$B.syms"
 M="$(riscv64-unknown-elf-nm "$B" | awk '$3=="sim_marker"{print $1}')"
 read -r SZ LO < <(riscv64-unknown-elf-objdump -h "$B" | awk '$2==".app_fasttext"{print $3, $4}')
 HI="$(printf '%x' $((16#$LO + 16#$SZ)))"
-qemu-riscv32 -d in_asm,exec,nochain -D /dev/stdout "$B" 2>/dev/null |
-    "$OUT/icsim" "$M" "$LO" "$HI" "$B.syms" > "$OUT/report.txt"
+PLUGIN_INC="$(dirname "$(command -v "$QEMU")")/../include/qemu"
+if [[ -f "$PLUGIN_INC/qemu-plugin.h" ]]; then
+    # The p8prof plugin only counts the measured frames: seconds, where
+    # logging every warm-up instruction through icsim takes ~13 minutes.
+    cc -O2 -shared -fPIC -I"$PLUGIN_INC" $(pkg-config --cflags glib-2.0) \
+        "$HERE/p8prof.c" -o "$OUT/p8prof.so"
+    # PCOUNT=SYMBOL also writes per-address counts for that function to
+    # $OUT/pcnt.txt and per-source-line totals per frame to $OUT/lines.txt.
+    EXTRA=""
+    if [[ -n "${PCOUNT:-}" ]]; then
+        read -r PLO PSZ < <(awk -v s="$PCOUNT" '$3==s{print $1, $2; exit}' "$B.syms")
+        EXTRA=",plo=$PLO,phi=$(printf '%x' $((16#$PLO + 16#$PSZ))),pcnt=$OUT/pcnt.txt"
+    fi
+    "$QEMU" -plugin "$OUT/p8prof.so,marker=$M,lo=$LO,hi=$HI,syms=$B.syms,out=$OUT/report.txt$EXTRA" \
+        "$B" > /dev/null
+    if [[ -n "${PCOUNT:-}" ]]; then
+        awk '{print "0x"$1}' "$OUT/pcnt.txt" | riscv64-unknown-elf-addr2line -e "$B" > "$OUT/pcnt.lines"
+        paste -d" " "$OUT/pcnt.txt" "$OUT/pcnt.lines" |
+            awk -v f="$FRAMES" '{n[$3]+=$2} END{for (l in n) printf "%9d %s\n", n[l]/f, l}' |
+            sort -rn > "$OUT/lines.txt"
+    fi
+else
+    "$QEMU" -d in_asm,exec,nochain -D /dev/stdout "$B" 2>/dev/null |
+        "$OUT/icsim" "$M" "$LO" "$HI" "$B.syms" > "$OUT/report.txt"
+fi
 echo "Per frame over $FRAMES frames (after $WARM warm-up frames):"
 awk -v f="$FRAMES" '
     /^fetches/ { printf "  RV32 instructions: %d (BRAM %d)\n", $2/f, $4/f }

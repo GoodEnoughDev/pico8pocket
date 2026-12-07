@@ -1,0 +1,136 @@
+Allocate less while building strings and tables.
+
+Concatenation formats number operands straight into the result buffer
+instead of first interning each one as a string: carts build table keys
+such as x..","..y every frame, and every intermediate string cost an
+intern, a hash-chain walk and a later free.  The operands are the
+compiler's temporaries, so not converting them in place is not visible.
+
+A table constructor sizes the table luaH_new just made with luaH_sizenew,
+which skips luaH_resize's re-insertion walk over the empty table.
+
+Bunny Survivor busy wave (tools/rv32-profile): 2.94M -> 2.82M RV32
+instructions per frame; framebuffer hash unchanged.
+
+--- a/lvm.c
++++ b/lvm.c
+@@ -472,40 +472,64 @@
+ }
+ 
+ 
++/*
++** Concatenation formats number operands straight into the result buffer
++** instead of first converting each one to an interned string.  PICO-8
++** carts build table keys such as x..","..y every frame, and the
++** intermediate number strings cost an intern, a hash walk and later a
++** free.  Operands are the compiler's temporaries, so not converting them
++** in place is not observable.
++*/
++#define CONCAT_MAXOPS 16
++#define CONCAT_NUMLEN 16  /* "-32768.9999" plus slack */
++
+ void luaV_concat (lua_State *L, int total) {
+   lua_assert(total >= 2);
+   do {
+     StkId top = L->top;
+     int n = 2;  /* number of elements handled in this pass (at least 2) */
+-    if (!(ttisstring(top-2) || ttisnumber(top-2)) || !tostring(L, top-1)) {
++    if (!(ttisstring(top-2) || ttisnumber(top-2)) ||
++        !(ttisstring(top-1) || ttisnumber(top-1))) {
+       if (!call_binTM(L, top-2, top-1, top-2, TM_CONCAT))
+         luaG_concaterror(L, top-2, top-1);
+     }
+-    else if (tsvalue(top-1)->len == 0)  /* second operand is empty? */
++    else if (ttisstring(top-1) && tsvalue(top-1)->len == 0)  /* second operand is empty? */
+       (void)tostring(L, top - 2);  /* result is first operand */
+     else if (ttisstring(top-2) && tsvalue(top-2)->len == 0) {
++      (void)tostring(L, top - 1);
+       setobjs2s(L, top - 2, top - 1);  /* result is second op. */
+     }
+     else {
+-      /* at least two non-empty string values; get as many as possible */
+-      size_t tl = tsvalue(top-1)->len;
++      /* at least two non-empty values; get as many as possible */
++      char nbuf[CONCAT_MAXOPS][CONCAT_NUMLEN];
++      size_t lens[CONCAT_MAXOPS];
++      size_t tl = 0;
+       char *buffer;
+       int i;
+-      /* collect total length */
+-      for (i = 1; i < total && tostring(L, top-i-1); i++) {
+-        size_t l = tsvalue(top-i-1)->len;
++      /* collect total length, formatting numbers into nbuf */
++      for (i = 0; i < total && i < CONCAT_MAXOPS; i++) {
++        StkId o = top-i-1;
++        size_t l;
++        if (ttisstring(o))
++          l = tsvalue(o)->len;
++        else if (ttisnumber(o))
++          l = (size_t)lua_number2str(nbuf[i], nvalue(o));
++        else
++          break;
+         if (l >= (MAX_SIZET/sizeof(char)) - tl)
+           luaG_runerror(L, "string length overflow");
++        lens[i] = l;
+         tl += l;
+       }
+       buffer = luaZ_openspace(L, &G(L)->buff, tl);
+-      tl = 0;
+       n = i;
+-      do {  /* concat all strings */
+-        size_t l = tsvalue(top-i)->len;
+-        memcpy(buffer+tl, svalue(top-i), l * sizeof(char));
+-        tl += l;
+-      } while (--i > 0);
++      tl = 0;
++      while (--i >= 0) {  /* concat all values, deepest first */
++        StkId o = top-i-1;
++        const char *src = ttisstring(o) ? svalue(o) : nbuf[i];
++        memcpy(buffer+tl, src, lens[i] * sizeof(char));
++        tl += lens[i];
++      }
+       setsvalue2s(L, top-n, luaS_newlstr(L, buffer, tl));
+     }
+     total -= n-1;  /* got 'n' strings to create 1 new */
+@@ -876,7 +900,7 @@
+         Table *t = luaH_new(L);
+         sethvalue(L, ra, t);
+         if (b != 0 || c != 0)
+-          luaH_resize(L, t, luaO_fb2int(b), luaO_fb2int(c));
++          luaH_sizenew(L, t, luaO_fb2int(b), luaO_fb2int(c));
+         checkGC(L, ra + 1);
+       )
+       vmcase(OP_SELF,
+--- a/ltable.c
++++ b/ltable.c
+@@ -334,6 +334,20 @@
+ }
+ 
+ 
++/*
++** Pico8Pocket: size a table that luaH_new just made, as a constructor
++** ({x=x,y=y}) does.  The table is empty, so unlike luaH_resize there is
++** nothing to re-insert and the dummy node needs no free.  The caller has
++** already anchored t on the stack.
++*/
++void luaH_sizenew (lua_State *L, Table *t, int nasize, int nhsize) {
++  if (nasize > 0)
++    setarrayvector(L, t, nasize);
++  if (nhsize > 0)
++    setnodevector(L, t, nhsize);
++}
++
++
+ void luaH_resizearray (lua_State *L, Table *t, int nasize) {
+   int nsize = isdummy(t->node) ? 0 : sizenode(t);
+   luaH_resize(L, t, nasize, nsize);
+--- a/ltable.h
++++ b/ltable.h
+@@ -29,6 +29,7 @@
+ LUAI_FUNC TValue *luaH_newkey (lua_State *L, Table *t, const TValue *key);
+ LUAI_FUNC TValue *luaH_set (lua_State *L, Table *t, const TValue *key);
+ LUAI_FUNC Table *luaH_new (lua_State *L);
++LUAI_FUNC void luaH_sizenew (lua_State *L, Table *t, int nasize, int nhsize);
+ LUAI_FUNC void luaH_resize (lua_State *L, Table *t, int nasize, int nhsize);
+ LUAI_FUNC void luaH_resizearray (lua_State *L, Table *t, int nasize);
+ LUAI_FUNC void luaH_free (lua_State *L, Table *t);

@@ -1,0 +1,31 @@
+Profiler-only opcode and opcode-pair counters, compiled in only with
+-DP8P_OPHIST (tools/rv32-profile: OPHIST=1 QUICK=1 profile.sh ...).
+
+--- a/lvm.c
++++ b/lvm.c
+@@ -770,6 +770,17 @@
+ 
+ // Pico8Pocket compiles with -fwrapv, which preserves the signed wrapping
+ // relied upon by OP_FORLOOP and lets the hot VM dispatch loop be optimized.
++#ifdef P8P_OPHIST
++/* Profiler-only opcode and opcode-pair counts (tools/rv32-profile). */
++unsigned long p8p_ophist[NUM_OPCODES];
++unsigned long p8p_oppair[NUM_OPCODES][NUM_OPCODES];
++static int p8p_lastop;
++#define OPHIST(i) (p8p_ophist[GET_OPCODE(i)]++, \
++  p8p_oppair[p8p_lastop][GET_OPCODE(i)]++, p8p_lastop = GET_OPCODE(i))
++#else
++#define OPHIST(i) ((void)0)
++#endif
++
+ void luaV_execute (lua_State *L) {
+   CallInfo *ci = L->ci;
+   LClosure *cl;
+@@ -797,6 +808,7 @@
+     ra = RA(i);
+     lua_assert(base == ci->u.l.base);
+     lua_assert(base <= L->top && L->top < L->stack + L->stacksize);
++    OPHIST(i);
+     vmdispatch (GET_OPCODE(i)) {
+       vmcase(OP_MOVE,
+         setobjs2s(L, ra, RB(i));

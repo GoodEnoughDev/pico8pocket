@@ -58,6 +58,8 @@ Z8LUA_PATCHES=(
     "$PROJECT_ROOT/patches/z8lua-delegate-index.patch"
     "$PROJECT_ROOT/patches/z8lua-peek-screen.patch"
     "$PROJECT_ROOT/patches/z8lua-short-if-long-string.patch"
+    "$PROJECT_ROOT/patches/z8lua-concat-newtable.patch"
+    "$PROJECT_ROOT/patches/z8lua-ophist.patch"
 )
 
 fetch_one() {

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- String concatenation with numbers (`x..","..y`) and table constructors
+  (`{x=x,y=y}`) allocate less. A busy wave of Bunny Survivor runs about 4%
+  fewer CPU instructions per frame.
+- `tools/rv32-profile/profile.sh` can run a QEMU plugin instead of logging
+  every instruction (`P8P_QEMU=` a plugin-enabled `qemu-riscv32`): about
+  20 seconds per run instead of 13 minutes. It models os20's 32 KiB
+  instruction cache, `QUICK=1` prints a framebuffer hash, `OPHIST=1` counts
+  opcodes and `PCOUNT=symbol` counts per source line.
+
 ## 0.1.2 — 2026-12-01
 
 - On runtimes with a writable scaler slot table (`pocket-runtime-ca45759`,
