@@ -1,6 +1,5 @@
 #include "p8p/audio.h"
 
-#include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -60,7 +59,7 @@ typedef struct p8p_audio_channel {
 #define P8P_REVERB_LONG 797
 
 typedef struct p8p_biquad {
-    float x1, x2, y1, y2;
+    int32_t x1, x2, y1, y2;  /* Q8 */
 } p8p_biquad_t;
 
 /*
@@ -81,12 +80,11 @@ typedef struct p8p_audio_extra {
     uint32_t factor_q16;
     uint32_t detune_phase;
     uint32_t phaser_lag;             /* second phaser triangle falls behind */
-    float noise_level;               /* noise low-pass state */
-    int32_t noise_increment;         /* pitch the coefficients below are for */
-    float noise_keep;                /* 1 / (1 + scale) */
-    float noise_feed;                /* scale / 8192 / (1 + scale) */
+    int32_t noise_level;             /* noise low-pass state, Q24 */
+    int32_t noise_increment;         /* pitch noise_keep is for */
+    uint32_t noise_keep;             /* 1 / (1 + scale), Q16 */
     uint8_t noise_key;               /* key + 1 of noise_gain; 0 = none yet */
-    float noise_gain;                /* output gain for the key */
+    int32_t noise_gain;              /* output gain for the key */
     uint8_t tail_filters;            /* filters of the sound now ending */
     uint16_t effects_left;           /* silent samples until echoes drain */
     int32_t applied_volume;          /* volume of the last sample played */
@@ -391,49 +389,61 @@ static inline __attribute__((always_inline)) int32_t basic_waveform(
     }
 }
 
+/* x / 110 for every uint32 x, without the hardware divide. */
+static inline uint32_t divide_by_110(uint32_t x) {
+    return (uint32_t)(((uint64_t)(x >> 1) * 156180629u) >> 33);
+}
+
 /*
- * The "buzz" SFX filter reshapes each waveform.  Formulas from zepto8 via
- * Fake-08 (WTFPL), measured from PICO-8 exports; they run in float on the
- * Pocket's FPU and only for SFX that set the filter.  Each result is scaled
- * to the amplitude of this engine's plain waveform of the same kind.
+ * The "buzz" SFX filter reshapes each waveform.  Shapes from zepto8 via
+ * Fake-08 (WTFPL), measured from PICO-8 exports, here in fixed point with
+ * p = t in Q16 and edges placed on the full phase; each stays within 3
+ * of the float formula, or 10 beside a corner.  Results are scaled to the amplitude
+ * of this engine's plain waveform of the same kind.  All integer, so the
+ * FPGA synth (M2) can reproduce it exactly.
  */
 static int32_t buzz_waveform(int waveform, uint32_t phase, int odd_period) {
-    float t = (float)phase * (1.0f / 4294967296.0f);
-    float ret;
+    int32_t p = (int32_t)(phase >> 16), r;
     switch (waveform) {
     case 0: {
-        float a = 0.875f;
-        float tilted = t < a ? 2.f * t / a - 1.f : 2.f * (1.f - t) / (1.f - a) - 1.f;
-        ret = (1.0f - fabsf(4.f * t - 2.0f)) * 0.75f + tilted * 0.25f;
-        return (int32_t)(ret * 0.5f * 16384.f);
+        /* 3/4 triangle plus 1/4 saw tilted at 7/8, in units of 8192 */
+        int32_t tri = 8192 - (abs(4 * p - 131072) >> 3);
+        int32_t tilted = p < 57344 ? ((p * 18725) >> 16) - 8192 :
+                                     2 * (65536 - p) - 8192;
+        return (3 * tri + tilted) >> 2;
     }
-    case 1: {
-        float a = 0.975f;
-        ret = t < a ? 2.f * t / a - 1.f : 2.f * (1.f - t) / (1.f - a) - 1.f;
-        return (int32_t)(ret * 0.5f * 16384.f);
-    }
+    case 1: /* saw tilted at 0.975 */
+        return phase < 0xf9999999u ? ((p * 16804) >> 16) - 8192 :
+                                     10 * (65536 - p) - 8192;
     case 2: {
-        float advance = t + (odd_period ? 1.f : 0.f);
-        ret = t < 0.5f ? t : t - 1.f;
-        ret = ret * 0.83f - (fabsf(advance - 1.0f) < 0.5f ? 0.085f : 0.0f);
-        return (int32_t)(0.653f * ret * 16384.f);
+        /* 0.83 saw, less 0.085 on alternate half periods, times 0.653 */
+        int32_t saw = (int16_t)p;
+        int dip = odd_period ? phase < 0x80000000u : phase > 0x80000000u;
+        return ((saw * 8880) >> 16) - (dip ? 909 : 0);
     }
-    case 3:
-        return t < 0.4f ? 4096 : -4096;
-    case 4:
-        return t < 0.255f ? 4096 : -4096;
+    case 3: /* square at 0.4 */
+        return phase < 0x66666666u ? 4096 : -4096;
+    case 4: /* pulse at 0.255 */
+        return phase < 0x4147ae14u ? 4096 : -4096;
     case 5:
-        ret = t < 0.5f ? 3.f - fabsf(24.f * t - 6.f) : 1.f - fabsf(16.f * t - 12.f);
-        ret = t < 0.5f ? ret * 2.0f + 3.0f : ret;
-        ret = (t < 0.5f && ret > -1.875f) ? ret * 0.2f - 1.0f : ret + 0.5f;
-        return (int32_t)(ret / 9.f * 16384.f);
+        if (p < 32768) {
+            r = 3 * 65536 - abs(24 * p - 6 * 65536);
+            r = 2 * r + 3 * 65536;
+            r = r > -122880 ? (int32_t)(((int64_t)r * 13107) >> 16) - 65536 :
+                              r + 32768;
+        } else {
+            r = 65536 - abs(16 * p - 12 * 65536) + 32768;
+        }
+        return (int32_t)(((int64_t)r * 7282) >> 18);  /* / 36 */
     case 7: {
-        float t2 = fmodf(t * 109.f / 110.f + (odd_period ? 109.f / 110.f : 0.f), 1.f);
-        ret = 2.f - fabsf(8.f * t - 4.f);
-        ret += 1.f - fabsf(4.f * t2 - 2.f);
-        ret += 0.25f - fabsf(fmodf(t * 2.0f + 0.5f, 1.f) - 0.5f);
-        ret += 0.125f - fabsf(0.5f * fmodf(t * 4.0f, 1.f) - 0.25f);
-        return (int32_t)(ret / 6.f * 16384.f);
+        /* second triangle at 109/110 of the pitch, whole periods behind */
+        int32_t p2 = ((int32_t)divide_by_110((uint32_t)p * 109u) +
+                      (odd_period ? 64940 : 0)) & 0xffff;
+        r = 2 * 65536 - abs(8 * p - 4 * 65536);
+        r += 65536 - abs(4 * p2 - 2 * 65536);
+        r += 16384 - abs(((2 * p + 32768) & 0xffff) - 32768);
+        r += 8192 - abs((((4 * p) & 0xffff) >> 1) - 16384);
+        return (int32_t)(((int64_t)r * 2731) >> 16);  /* / 24 */
     }
     default:
         return basic_waveform(waveform, phase);
@@ -466,33 +476,38 @@ static uint32_t detune_factor_q16(int waveform, int detune) {
 /*
  * PICO-8's noise is white noise through a one-pole low-pass that opens with
  * pitch, louder at low notes.  Formula from zepto8 via Fake-08 (WTFPL),
- * measured from PICO-8 exports; in float, like the buzz filter.
+ * measured from PICO-8 exports; here in fixed point.
  */
 static __attribute__((noinline)) void noise_gain(
     p8p_audio_extra_t *extra, const p8p_audio_channel_t *voice) {
-    float factor = 1.f - (float)voice->key / 63.f;
+    /* 1.5 * (1 + f^2) * 16384 with f = 1 - key / 63 */
+    int32_t closed = 63 - voice->key;
     extra->noise_key = (uint8_t)(voice->key + 1);
-    extra->noise_gain = 1.5f * (1.f + factor * factor) * 16384.f;
+    extra->noise_gain = 24576 + 24576 * closed * closed / 3969;
 }
 
-/* The filter only changes with pitch and the gain with the key, so the
- * divides run once per note, or one per sample while the pitch moves. */
+/* keep = 1 / (1 + scale), scale = increment * 8.858923 / 2^32, in Q16.  The
+ * divide runs once per note, or once per sample while the pitch moves. */
+static __attribute__((noinline)) void noise_filter(
+    p8p_audio_extra_t *extra, int32_t increment) {
+    uint64_t scaled = ((uint64_t)(uint32_t)(increment > 0 ? increment : 0) *
+                       580582u) >> 16;
+    extra->noise_increment = increment;
+    extra->noise_keep = (uint32_t)((1ull << 48) / ((1ull << 32) + scaled));
+}
+
 static inline int32_t filtered_noise(p8p_audio_extra_t *extra,
                                      const p8p_audio_channel_t *voice,
                                      int32_t increment, int32_t white) {
-    if (increment != extra->noise_increment) {
-        float scale = (float)(increment > 0 ? increment : 0) *
-                      (8.858923f / 4294967296.f);
-        extra->noise_increment = increment;
-        extra->noise_keep = 1.f / (1.f + scale);
-        /* scale / (1 + scale), per unit of white noise */
-        extra->noise_feed = (1.f - extra->noise_keep) * (1.f / 8192.f);
-    }
+    if (increment != extra->noise_increment)
+        noise_filter(extra, increment);
     if (extra->noise_key != (uint8_t)(voice->key + 1))
         noise_gain(extra, voice);
-    extra->noise_level = extra->noise_level * extra->noise_keep +
-                         (float)white * extra->noise_feed;
-    return (int32_t)(extra->noise_level * extra->noise_gain);
+    /* level = level * keep + white * (1 - keep) / 8192, level in Q24 */
+    extra->noise_level = (int32_t)(((int64_t)extra->noise_level *
+                                    extra->noise_keep) >> 16) +
+                         ((white * (int32_t)(65536u - extra->noise_keep)) >> 5);
+    return (int32_t)(((int64_t)extra->noise_level * extra->noise_gain) >> 24);
 }
 
 /* x / 3 truncated toward zero, exact for |x| < 2^30 (GCC keeps a hardware
@@ -500,11 +515,6 @@ static inline int32_t filtered_noise(p8p_audio_extra_t *extra,
 static inline int32_t divide_by_3(int32_t x) {
     int32_t high = (int32_t)(((int64_t)x * 1431655766LL) >> 32);
     return high - (x >> 31);
-}
-
-/* x / 110 for every uint32 x, without the hardware divide. */
-static inline uint32_t divide_by_110(uint32_t x) {
-    return (uint32_t)(((uint64_t)(x >> 1) * 156180629u) >> 33);
 }
 
 /* The detune filter's second oscillator at half level.  Out of line: most
@@ -629,38 +639,26 @@ static void parent_note_started(p8p_audio_t *audio, int index) {
     }
 }
 
-/* Dampen filters: high shelves at 2400 Hz/-6 dB and 1000 Hz/-12 dB. */
-typedef struct p8p_biquad_coefficients {
-    float b0, b1, b2, a1, a2;
-} p8p_biquad_coefficients_t;
+/* Dampen filters: RBJ high shelves at 2400 Hz/-6 dB and 1000 Hz/-12 dB
+ * for 24 kHz, coefficients b0 b1 b2 a1 a2 in Q28 (computed in double). */
+static const int32_t damp_coefficients[2][5] = {
+    {156068229, -156666598, 55513623, -339918501, 126398300},
+    {76714769, -114154072, 45617632, -466645639, 206388510},
+};
 
-static p8p_biquad_coefficients_t damp_coefficients[2];
-static int damp_ready;
-
-static void high_shelf(p8p_biquad_coefficients_t *c, float frequency, float gain) {
-    float w0 = 6.2831853f * frequency / (float)P8P_SYNTH_RATE;
-    float cosw = cosf(w0);
-    float a = powf(10.0f, gain / 40.0f);
-    float alpha = sinf(w0) / 2.0f * sqrtf(2.0f);
-    float sqa = 2.0f * sqrtf(a) * alpha;
-    float a0 = (a + 1) - (a - 1) * cosw + sqa;
-    c->b0 = a * ((a + 1) + (a - 1) * cosw + sqa) / a0;
-    c->b1 = -2 * a * ((a - 1) + (a + 1) * cosw) / a0;
-    c->b2 = a * ((a + 1) + (a - 1) * cosw - sqa) / a0;
-    c->a1 = 2 * ((a - 1) - (a + 1) * cosw) / a0;
-    c->a2 = ((a + 1) - (a - 1) * cosw - sqa) / a0;
-}
-
-static int32_t run_biquad(p8p_biquad_t *state, const p8p_biquad_coefficients_t *c,
-                          int32_t input) {
-    float x = (float)input;
-    float y = c->b0 * x + c->b1 * state->x1 + c->b2 * state->x2 -
-              c->a1 * state->y1 - c->a2 * state->y2;
+/* State keeps 8 fraction bits: rounding the feedback to whole samples would
+ * add audible noise near these filters' poles. */
+static int32_t run_biquad(p8p_biquad_t *state, const int32_t *c, int32_t input) {
+    int32_t x = input * 256;
+    int64_t sum = (int64_t)c[0] * x + (int64_t)c[1] * state->x1 +
+                  (int64_t)c[2] * state->x2 - (int64_t)c[3] * state->y1 -
+                  (int64_t)c[4] * state->y2;
+    int32_t y = (int32_t)(sum >> 28);
     state->x2 = state->x1;
     state->x1 = x;
     state->y2 = state->y1;
     state->y1 = y;
-    return (int32_t)y;
+    return y >> 8;
 }
 
 /* Reverb and dampen for one channel's contribution to the mix. */
@@ -685,17 +683,10 @@ static int32_t channel_effects(p8p_audio_t *audio, int index, int32_t value,
     extra->reverb_short[short_slot] = (int16_t)stored;
     extra->reverb_long[long_slot] = (int16_t)stored;
     ++extra->reverb_index;
-    if (damp1 || damp2) {
-        if (!damp_ready) {
-            high_shelf(&damp_coefficients[0], 2400.0f, -6.0f);
-            high_shelf(&damp_coefficients[1], 1000.0f, -12.0f);
-            damp_ready = 1;
-        }
-        if (damp1)
-            value = run_biquad(&extra->damp1, &damp_coefficients[0], value);
-        if (damp2)
-            value = run_biquad(&extra->damp2, &damp_coefficients[1], value);
-    }
+    if (damp1)
+        value = run_biquad(&extra->damp1, damp_coefficients[0], value);
+    if (damp2)
+        value = run_biquad(&extra->damp2, damp_coefficients[1], value);
     return value;
 }
 

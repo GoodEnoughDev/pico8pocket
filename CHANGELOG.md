@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The sound synthesizer uses only integer math: the buzz waveforms, the
+  noise filter and the dampen filters no longer use the FPU. Output stays
+  within 57 dB of the previous float version on randomized SFX of every
+  filter type. This is the reference model for a hardware synthesizer.
 - String concatenation with numbers (`x..","..y`) and table constructors
   (`{x=x,y=y}`) allocate less. A busy wave of Bunny Survivor runs about 4%
   fewer CPU instructions per frame.
