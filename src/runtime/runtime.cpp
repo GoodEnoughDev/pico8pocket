@@ -4988,7 +4988,8 @@ extern "C" const char *p8p_runtime_error(const p8p_runtime_t *runtime) {
 extern "C" int p8p_runtime_debug_eval_int(p8p_runtime_t *runtime,
                                             const char *expression,
                                             int *value) {
-    char source[256];
+    /* Profiler set-up expressions can redefine whole cart functions. */
+    static char source[4096];
     if (!runtime || !runtime->lua || !expression || !value)
         return -1;
     snprintf(source, sizeof(source), "return %s", expression);
