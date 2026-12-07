@@ -90,6 +90,13 @@ $(call sdk_app_object,$(PROJECT_ROOT)/src/platform/openfpgaos/coproc_blob.c): $(
 $(call sdk_app_object,$(PROJECT_ROOT)/src/platform/openfpgaos/coproc_blob.c): \
 	CFLAGS += -fno-lto -DP8P_COPROC_BIN='"$(COPROC_BIN)"'
 
+# Every z8lua and C++ runtime object (they use z8lua internals) depends on
+# every z8lua header: patches change struct
+# layouts (Proto, global_State), and an object left on the old layout reads
+# the wrong fields (the save-state crash of 2026-12-07).
+$(foreach source,$(Z8LUA_GENERATED) $(filter %.cpp,$(SRCS_CXX)),$(call sdk_app_object,$(source))): \
+	$(wildcard $(Z8LUA_ROOT)/*.h) $(PROJECT_ROOT)/include/p8p/vm_fasttext.h
+
 $(Z8LUA_GENERATED_DIR)/%.cpp: $(Z8LUA_ROOT)/%.c
 	@mkdir -p $(dir $@)
 	cp $< $@
