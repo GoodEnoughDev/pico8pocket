@@ -9,6 +9,9 @@
 #include "p8p/settings.h"
 #include "p8p/state_store.h"
 #include "p8p/system_input.h"
+#ifdef P8P_PERF_LOG
+#include "perf_log.h"
+#endif
 
 #include <stdint.h>
 #include <stdio.h>
@@ -962,6 +965,32 @@ int main(int argc, char **argv) {
             present_palette = NULL;
             present_required = 1;
         }
+#ifdef P8P_PERF_LOG
+        if (running && !menu_open && average_period_us) {
+            static int log_started;
+            uint32_t now = p8p_platform_time_us();
+            p8p_perf_sample_t sample;
+            unsigned logical = 1000000u / average_period_us;
+            if (!log_started) {
+                p8p_perf_log_start(now);
+                log_started = 1;
+            }
+            if (logical > (unsigned)target_fps)
+                logical = (unsigned)target_fps;
+            sample.target_fps = target_fps;
+            sample.logical_fps = logical;
+            sample.visible_fps = render_divisor > 1 ?
+                (logical + (unsigned)render_divisor - 1u) / (unsigned)render_divisor :
+                logical;
+            sample.divisor = render_divisor;
+            sample.update_us = runtime_profile.average_update_us;
+            sample.draw_us = runtime_profile.average_draw_us;
+            sample.audio_us = average_audio_us;
+            sample.present_us = average_present_us;
+            sample.period_us = average_period_us;
+            p8p_perf_log_tick(now, &sample);
+        }
+#endif
         if (!menu_open && diagnostics_visible && average_period_us &&
             present_required) {
             unsigned logical_fps = 1000000u / average_period_us;

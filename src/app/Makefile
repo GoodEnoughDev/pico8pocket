@@ -21,6 +21,7 @@ SRCS := \
 	$(PROJECT_ROOT)/src/app/multicart.c \
 	$(PROJECT_ROOT)/src/app/system_input.c \
 	$(PROJECT_ROOT)/src/app/scheduler.c \
+	$(PROJECT_ROOT)/src/app/perf_log.c \
 	$(PROJECT_ROOT)/src/runtime/cart.c \
 	$(PROJECT_ROOT)/src/runtime/cart_png.c \
 	$(PROJECT_ROOT)/src/runtime/bbs.c \
@@ -39,6 +40,10 @@ SRCS_CXX := \
 	$(SDK_DIR)/of_cxxabi.cpp \
 	$(Z8LUA_GENERATED)
 
+# Test builds: make package PERF_LOG=1 logs timings to save slot 9.
+ifeq ($(PERF_LOG),1)
+CFLAGS += -DP8P_PERF_LOG
+endif
 CFLAGS += -D_GNU_SOURCE -std=c11 -I$(PROJECT_ROOT)/include -I$(FAKE08_ROOT)/libs/miniz
 CXXFLAGS += -D_GNU_SOURCE -DLUA_USE_LONGJMP -std=c++17 \
 	-include stdlib.h \
