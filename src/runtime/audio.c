@@ -95,7 +95,8 @@ typedef struct p8p_audio_extra {
     uint8_t last_waveform;
     int32_t joint_from;              /* last output before a waveform change */
     uint32_t joint_left;
-    uint32_t reverb_index;
+    uint16_t reverb_short_slot;      /* next slot of each delay line */
+    uint16_t reverb_long_slot;
     int16_t reverb_short[P8P_REVERB_SHORT];
     int16_t reverb_long[P8P_REVERB_LONG];
     p8p_biquad_t damp1;
@@ -673,8 +674,8 @@ static int32_t channel_effects(p8p_audio_t *audio, int index, int32_t value,
     int reverb_long = reverb == 2 || (hw_reverb & (1u << index));
     int damp1 = dampen == 1 || (hw_lowpass & (1u << (index + 4)));
     int damp2 = dampen == 2 || (hw_lowpass & (1u << index));
-    uint32_t short_slot = extra->reverb_index % P8P_REVERB_SHORT;
-    uint32_t long_slot = extra->reverb_index % P8P_REVERB_LONG;
+    uint32_t short_slot = extra->reverb_short_slot;
+    uint32_t long_slot = extra->reverb_long_slot;
     if (reverb_short)
         value += extra->reverb_short[short_slot] / 2;
     if (reverb_long)
@@ -682,7 +683,12 @@ static int32_t channel_effects(p8p_audio_t *audio, int index, int32_t value,
     int32_t stored = value > 32767 ? 32767 : value < -32768 ? -32768 : value;
     extra->reverb_short[short_slot] = (int16_t)stored;
     extra->reverb_long[long_slot] = (int16_t)stored;
-    ++extra->reverb_index;
+    /* Wrapping counters: a % per line was two hardware divides per channel
+     * per sample. */
+    extra->reverb_short_slot = (uint16_t)(short_slot + 1 == P8P_REVERB_SHORT ?
+                                          0 : short_slot + 1);
+    extra->reverb_long_slot = (uint16_t)(long_slot + 1 == P8P_REVERB_LONG ?
+                                         0 : long_slot + 1);
     if (damp1)
         value = run_biquad(&extra->damp1, damp_coefficients[0], value);
     if (damp2)
