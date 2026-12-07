@@ -5,6 +5,15 @@
 #include <stdio.h>
 #include <string.h>
 #include "cart_data.h"
+#ifdef P8P_EXPERIMENT
+#include <lua.h>
+#include <lauxlib.h>
+#include <fix32.h>
+#include "../../src/runtime/runtime_internal.h"
+#define P8P_STR2(x) #x
+#define P8P_STR(x) P8P_STR2(x)
+#include P8P_STR(P8P_EXPERIMENT)
+#endif
 
 extern "C" __attribute__((noinline)) void sim_marker(int phase) {
     static volatile int marker_phase;
@@ -14,6 +23,10 @@ extern "C" __attribute__((noinline)) void sim_marker(int phase) {
 
 #ifdef P8P_OPHIST
 #include "lopcodes.h"
+#include "lobject.h"
+struct p8p_protocount { const Proto *p; unsigned long n; };
+extern struct p8p_protocount p8p_protohist[4096];
+static unsigned long proto0[4096];
 extern unsigned long p8p_ophist[NUM_OPCODES];
 extern unsigned long p8p_oppair[NUM_OPCODES][NUM_OPCODES];
 static unsigned long hist0[NUM_OPCODES], pair0[NUM_OPCODES][NUM_OPCODES];
@@ -43,11 +56,15 @@ int main() {
         puts("setup expression failed");
         return 4;
     }
+#ifdef P8P_EXPERIMENT
+    install_experiment(rt);
+#endif
     for (int f = 0; f < WARM; ++f) step(rt);
     sim_marker(1);
 #ifdef P8P_OPHIST
     memcpy(hist0, p8p_ophist, sizeof hist0);
     memcpy(pair0, p8p_oppair, sizeof pair0);
+    for (int i = 0; i < 4096; ++i) proto0[i] = p8p_protohist[i].n;
 #endif
     for (int f = 0; f < FRAMES; ++f) step(rt);
     sim_marker(2);
@@ -64,6 +81,13 @@ int main() {
             unsigned long m = p8p_oppair[a][b] - pair0[a][b];
             if (m) printf("pair %s %s %lu\n", luaP_opnames[a], luaP_opnames[b], m / FRAMES);
         }
+    }
+    // Opcodes per frame by function, with its lines in the cart's Lua.
+    for (int i = 0; i < 4096; ++i) {
+        const Proto *p = p8p_protohist[i].p;
+        unsigned long n = p ? p8p_protohist[i].n - proto0[i] : 0;
+        if (n >= FRAMES)
+            printf("func %lu lines %d-%d\n", n / FRAMES, p->linedefined, p->lastlinedefined);
     }
 #endif
     puts("done");
