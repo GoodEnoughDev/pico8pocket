@@ -123,6 +123,9 @@ struct p8p_audio {
      * next output frame is the second of its pair.  Not serialized. */
     int32_t held_sample;
     uint8_t second_output;
+    /* PICO-8 0x5f40-0x5f43; ram + 0x5f40 unless set elsewhere (the audio
+     * coprocessor gets them by command). */
+    const uint8_t *hw;
 };
 
 /* 440 * 2^((key - 33) / 12), converted to a 32-bit phase step at 48 kHz;
@@ -668,8 +671,8 @@ static int32_t channel_effects(p8p_audio_t *audio, int index, int32_t value,
     p8p_audio_extra_t *extra = &audio->extra[index];
     int reverb = (filters / 24) % 3;
     int dampen = (filters / 72) % 3;
-    uint8_t hw_reverb = audio->ram[0x5f41];
-    uint8_t hw_lowpass = audio->ram[0x5f43];
+    uint8_t hw_reverb = audio->hw[1];
+    uint8_t hw_lowpass = audio->hw[3];
     int reverb_short = reverb == 1 || (hw_reverb & (1u << (index + 4)));
     int reverb_long = reverb == 2 || (hw_reverb & (1u << index));
     int damp1 = dampen == 1 || (hw_lowpass & (1u << (index + 4)));
@@ -727,6 +730,7 @@ void p8p_audio_reset(p8p_audio_t *audio, uint8_t *ram) {
         return;
     memset(audio, 0, sizeof(*audio));
     audio->ram = ram;
+    audio->hw = ram + 0x5f40;
     audio->music_pattern = -1;
     audio->music_count = -1;
     audio->music_volume_q24 = 1 << 24;
@@ -929,7 +933,7 @@ static int32_t synthesize(p8p_audio_t *audio) {
     int32_t mix = 0;
     advance_sequencer(audio);
     /* Reverb and distortion apply to every channel; read them once. */
-    int hw_effects = audio->ram[0x5f41] | audio->ram[0x5f43];
+    int hw_effects = audio->hw[1] | audio->hw[3];
     for (int index = 0; index < 4; ++index) {
         p8p_audio_channel_t *channel = &audio->channels[index];
         p8p_audio_extra_t *extra = &audio->extra[index];
@@ -1248,6 +1252,11 @@ P8P_STATIC_ASSERT(offsetof(p8p_audio_t, extra) - offsetof(p8p_audio_t, channels)
                P8P_AUDIO_V032_STATE_SIZE,
                "saved audio state must not overlap the unsaved extra state");
 
+void p8p_audio_set_hw_registers(p8p_audio_t *audio, const uint8_t *registers) {
+    if (audio && registers)
+        audio->hw = registers;
+}
+
 int p8p_audio_pcm_push(p8p_audio_t *audio, const uint8_t *samples, int count) {
     int queued = 0;
     if (!audio || !samples)
@@ -1323,6 +1332,7 @@ int p8p_audio_load_state(p8p_audio_t *audio, uint8_t *ram,
     state_from_saved_units(&state);
     memcpy(&audio->channels, &state.channels, expected);
     audio->ram = ram;
+    audio->hw = ram + 0x5f40;
     reset_extra(audio);
     return 0;
 }
