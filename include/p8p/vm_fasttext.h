@@ -45,6 +45,9 @@ OF_FASTTEXT const struct lua_TValue *luaH_get(
 OF_FASTTEXT const struct lua_TValue *luaH_getint(struct Table *table, int key);
 OF_FASTTEXT const struct lua_TValue *luaH_getstr(
     struct Table *table, union TString *key);
-OF_FASTTEXT int luaH_getn(struct Table *table);
+/* luaH_getn (#t, add, rawlen) runs a few hundred times a frame, too few to
+ * earn BRAM, which the dispatch loop needs; noinline keeps LTO from copying
+ * it into luaV_execute instead. */
+__attribute__((noinline)) int luaH_getn(struct Table *table);
 
 #endif

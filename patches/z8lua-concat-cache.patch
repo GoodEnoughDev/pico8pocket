@@ -1,0 +1,138 @@
+Cache three-operand concatenations of numbers and short strings.
+
+Carts build table keys such as x..","..y for the same cells every frame.
+luaV_concat first looks up a 1024-entry direct-mapped cache keyed by the
+operands (number bits or interned-string address) and reuses the earlier
+result, skipping formatting, hashing and interning. The cache lives in
+global_State and the collector marks its strings in the atomic phase, so
+cached pointers stay valid and are freed with the state.
+
+Bunny Survivor busy wave over 150 frames: 2.878M -> 2.744M RV32
+instructions per frame (-4.7%), framebuffer unchanged.
+
+--- a/lvm.c
++++ b/lvm.c
+@@ -483,7 +483,63 @@
+ #define CONCAT_MAXOPS 16
+ #define CONCAT_NUMLEN 16  /* "-32768.9999" plus slack */
+ 
++static void concat_all (lua_State *L, int total);
++
++/* An operand's cache key: the bits of a number or the address of a short
++** (interned) string.  Anything else is not cached. */
++static int concatkey (const TValue *o, size_t *k, lu_byte *t, TString **s) {
++  if (ttisnumber(o)) {
++    *k = (size_t)(lu_int32)nvalue(o).bits(); *t = LUA_TNUMBER; *s = NULL;
++    return 1;
++  }
++  if (ttisshrstring(o)) {
++    *k = (size_t)rawtsvalue(o); *t = LUA_TSHRSTR; *s = rawtsvalue(o);
++    return 1;
++  }
++  return 0;
++}
++
++/*
++** Pico8Pocket: carts build table keys such as x..","..y for the same few
++** cells every frame.  A three-operand concatenation of numbers and short
++** strings first looks in a small direct-mapped cache of earlier results,
++** skipping the formatting, hashing and interning.  Kept out of line so
++** it does not grow the BRAM-resident dispatch loop.
++*/
++__attribute__((noinline))
+ void luaV_concat (lua_State *L, int total) {
++  if (total == 3) {
++    StkId top = L->top;
++    size_t k[3]; lu_byte t[3]; TString *s[3];
++    if (concatkey(top-3, &k[0], &t[0], &s[0]) &&
++        concatkey(top-2, &k[1], &t[1], &s[1]) &&
++        concatkey(top-1, &k[2], &t[2], &s[2])) {
++      lu_int32 h = (lu_int32)k[0] * 2654435761u ^
++                   (lu_int32)k[1] * 2246822519u ^
++                   (lu_int32)k[2] * 3266489917u;
++      struct luaV_ConcatEntry *e = &G(L)->concatcache[h >> (32 - LUAV_CONCATCACHE_BITS)];
++      if (e->result && e->k[0] == k[0] && e->k[1] == k[1] &&
++          e->k[2] == k[2] && e->t[0] == t[0] && e->t[1] == t[1] &&
++          e->t[2] == t[2]) {
++        setsvalue2s(L, top-3, e->result);
++        L->top -= 2;
++        return;
++      }
++      concat_all(L, total);
++      if (ttisshrstring(top-3)) {
++        e->k[0] = k[0]; e->k[1] = k[1]; e->k[2] = k[2];
++        e->t[0] = t[0]; e->t[1] = t[1]; e->t[2] = t[2];
++        e->s[0] = s[0]; e->s[1] = s[1]; e->s[2] = s[2];
++        e->result = rawtsvalue(top-3);
++      }
++      return;
++    }
++  }
++  concat_all(L, total);
++}
++
++
++static void concat_all (lua_State *L, int total) {
+   lua_assert(total >= 2);
+   do {
+     StkId top = L->top;
+--- a/lstate.h
++++ b/lstate.h
+@@ -109,6 +109,20 @@
+ /*
+ ** `global state', shared by all threads of this state
+ */
++/*
++** Pico8Pocket: results of recent three-operand concatenations of numbers
++** and short strings (luaV_concat).  The collector keeps the strings in it
++** alive (lgc.c, atomic), so pointers compare safely.
++*/
++#define LUAV_CONCATCACHE_BITS 10  /* 1024 entries; 256 missed often, 4096 cost more to mark */
++struct luaV_ConcatEntry {
++  size_t k[3];         /* number bits or TString address */
++  lu_byte t[3];        /* LUA_TNUMBER or LUA_TSHRSTR */
++  TString *s[3];       /* string operands, for the collector */
++  TString *result;     /* NULL when empty */
++};
++
++
+ typedef struct global_State {
+   lua_Alloc frealloc;  /* function to reallocate memory */
+   void *ud;         /* auxiliary data to `frealloc' */
+@@ -144,6 +158,8 @@
+   /* While *pico8peekdirty is nonzero, @/%/$ reads call pico8peekhook first
+      so the host can flush memory it keeps elsewhere (the screen). */
+   lu_byte const *pico8peekdirty;
++  /* Pico8Pocket: recent concatenation results (luaV_ConcatEntry). */
++  struct luaV_ConcatEntry concatcache[1 << LUAV_CONCATCACHE_BITS];
+   void (*pico8peekhook) (int address, int length);
+   struct lua_State *mainthread;
+   const lua_Number *version;  /* pointer to version number */
+--- a/lstate.c
++++ b/lstate.c
+@@ -284,6 +284,7 @@
+   g->uvhead.u.l.prev = &g->uvhead;
+   g->uvhead.u.l.next = &g->uvhead;
+   g->gcrunning = 0;  /* no GC while building state */
++  memset(g->concatcache, 0, sizeof(g->concatcache));
+   g->GCestimate = 0;
+   g->strt.size = 0;
+   g->strt.nuse = 0;
+--- a/lgc.c
++++ b/lgc.c
+@@ -1006,6 +1006,15 @@
+   /* registry and global metatables may be changed by API */
+   markvalue(g, &g->l_registry);
+   markmt(g);  /* mark basic metatables */
++  {  /* Pico8Pocket: the concatenation cache holds its strings */
++    int i, k;
++    for (i = 0; i < (1 << LUAV_CONCATCACHE_BITS); i++) {
++      struct luaV_ConcatEntry *e = &g->concatcache[i];
++      if (!e->result) continue;
++      markobject(g, e->result);
++      for (k = 0; k < 3; k++) markobject(g, e->s[k]);
++    }
++  }
+   /* remark occasional upvalues of (maybe) dead threads */
+   remarkupvals(g);
+   propagateall(g);  /* propagate changes */
