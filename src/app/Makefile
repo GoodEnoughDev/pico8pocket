@@ -44,6 +44,9 @@ SRCS_CXX := \
 ifeq ($(PERF_LOG),1)
 CFLAGS += -DP8P_PERF_LOG
 endif
+ifeq ($(NO_COPROC),1)
+CFLAGS += -DP8P_NO_COPROC
+endif
 CFLAGS += -D_GNU_SOURCE -std=c11 -I$(PROJECT_ROOT)/include -I$(FAKE08_ROOT)/libs/miniz
 CXXFLAGS += -D_GNU_SOURCE -DLUA_USE_LONGJMP -std=c++17 \
 	-include stdlib.h \

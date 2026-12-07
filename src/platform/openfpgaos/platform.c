@@ -55,6 +55,9 @@ static void coproc_write(void *context, uint32_t offset, uint32_t value) {
 }
 
 static void open_audio_coproc(void) {
+#ifdef P8P_NO_COPROC
+    return;  /* test builds: keep sound on the CPU */
+#endif
     static const p8p_coproc_bus_t bus = {coproc_read, coproc_write, NULL};
     size_t size;
     const uint8_t *firmware = p8p_coproc_firmware_data(&size);
