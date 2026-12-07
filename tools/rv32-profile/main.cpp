@@ -19,6 +19,17 @@ extern unsigned long p8p_oppair[NUM_OPCODES][NUM_OPCODES];
 static unsigned long hist0[NUM_OPCODES], pair0[NUM_OPCODES][NUM_OPCODES];
 #endif
 
+#ifdef P8P_PROFILE_AUDIO
+// 48 kHz stereo at 30 fps, as the Pocket platform renders it each frame.
+static int16_t audio_buffer[1600 * 2];
+static void step(p8p_runtime_t *rt) {
+    p8p_runtime_step(rt, 0);
+    p8p_runtime_audio_render(rt, audio_buffer, 1600);
+}
+#else
+static void step(p8p_runtime_t *rt) { p8p_runtime_step(rt, 0); }
+#endif
+
 int main() {
     p8p_cart_t cart = {};
     int failed = memcmp(cart_data, "\x89PNG", 4) == 0 ?
@@ -32,13 +43,13 @@ int main() {
         puts("setup expression failed");
         return 4;
     }
-    for (int f = 0; f < WARM; ++f) p8p_runtime_step(rt, 0);
+    for (int f = 0; f < WARM; ++f) step(rt);
     sim_marker(1);
 #ifdef P8P_OPHIST
     memcpy(hist0, p8p_ophist, sizeof hist0);
     memcpy(pair0, p8p_oppair, sizeof pair0);
 #endif
-    for (int f = 0; f < FRAMES; ++f) p8p_runtime_step(rt, 0);
+    for (int f = 0; f < FRAMES; ++f) step(rt);
     sim_marker(2);
     // Framebuffer hash, to check that a VM change leaves output unchanged.
     const uint8_t *fb = p8p_runtime_framebuffer(rt);

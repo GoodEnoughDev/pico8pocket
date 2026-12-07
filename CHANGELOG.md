@@ -9,7 +9,8 @@
   every instruction (`P8P_QEMU=` a plugin-enabled `qemu-riscv32`): about
   20 seconds per run instead of 13 minutes. It models os20's 32 KiB
   instruction cache, `QUICK=1` prints a framebuffer hash, `OPHIST=1` counts
-  opcodes and `PCOUNT=symbol` counts per source line.
+  opcodes, `PCOUNT=symbol` counts per source line and `AUDIO=1` includes
+  audio rendering.
 
 ## 0.1.2 — 2026-12-01
 
