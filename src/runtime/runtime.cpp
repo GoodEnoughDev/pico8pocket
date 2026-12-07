@@ -3895,7 +3895,9 @@ static void register_pico8_button_constants(lua_State *lua) {
 
 static const char bootstrap_lua[] =
     "function count(c,v) local n=0 for i=1,#c do if c[i]~=nil and (v==nil or c[i]==v) then n+=1 end end return n end\n"
-    "function add(c,v,i) if c~=nil then i=i and mid(1,i\\1,#c+1) or #c+1 for j=#c,i,-1 do c[j+1]=c[j] end c[i]=v return v end end\n"
+    /* add(t, v) appends; the shift loop and mid() only run with an index.
+     * Kept short so the load-time inliner copies it (vm_inline.cpp). */
+    "function add(c,v,i) if c~=nil then if not i then c[#c+1]=v return v end i=mid(1,i\\1,#c+1) for j=#c,i,-1 do c[j+1]=c[j] end c[i]=v return v end end\n"
     "function del(c,v) if c~=nil then local n=#c for i=1,n do if c[i]==v then for j=i,n do c[j]=c[j+1] end return v end end end end\n"
     "function deli(c,i) if c~=nil then i=i and mid(1,i\\1,#c) or #c local v=c[i] for j=i,#c do c[j]=c[j+1] end return v end end\n"
     "sub=string.sub chr=chr ord=ord unpack=table.unpack pack=table.pack\n"
