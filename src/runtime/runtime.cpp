@@ -1,6 +1,8 @@
 #include "p8p/runtime.h"
 #include "p8p/pico8_font.h"
 #include "p8p/audio.h"
+#include "p8p/audio_coproc.h"
+#include "p8p/audio_coproc_driver.h"
 
 #include <lua.h>
 #include <lualib.h>
@@ -29,6 +31,77 @@
 using z8::fix32;
 
 #include "runtime_internal.h"
+
+/*
+ * Sound runs either here (audio.c) or, on the PICO-8 bitstream, on its
+ * audio coprocessor, which the platform hands over once it has loaded it.
+ * Every sound call in the runtime goes through these wrappers.
+ */
+static p8p_coproc_t *audio_coproc;
+
+extern "C" void p8p_runtime_set_audio_coproc(p8p_coproc_t *coproc) {
+    audio_coproc = coproc;
+}
+
+extern "C" int p8p_runtime_audio_uses_coproc(void) {
+    return audio_coproc != NULL;
+}
+
+static int audio_sfx(p8p_runtime_t *runtime, int sfx, int channel, int offset,
+                     int length) {
+    if (audio_coproc)
+        return p8p_coproc_sfx(audio_coproc, runtime->ram, sfx, channel, offset,
+                              length);
+    return p8p_audio_sfx(runtime->audio, sfx, channel, offset, length);
+}
+
+static void audio_music(p8p_runtime_t *runtime, int pattern, int fade_ms,
+                        int mask) {
+    if (audio_coproc)
+        p8p_coproc_music(audio_coproc, runtime->ram, pattern, fade_ms, mask);
+    else
+        p8p_audio_music(runtime->audio, pattern, fade_ms, mask);
+}
+
+static int audio_channel_sfx(p8p_runtime_t *runtime, int channel) {
+    if (audio_coproc)
+        return channel >= 0 && channel < 4 ?
+            p8p_coproc_status(audio_coproc, P8P_STATUS_SFX + channel) : -1;
+    return p8p_audio_channel_sfx(runtime->audio, channel);
+}
+
+static int audio_channel_note(p8p_runtime_t *runtime, int channel) {
+    if (audio_coproc)
+        return channel >= 0 && channel < 4 ?
+            p8p_coproc_status(audio_coproc, P8P_STATUS_NOTE + channel) : -1;
+    return p8p_audio_channel_note(runtime->audio, channel);
+}
+
+static int audio_music_pattern(p8p_runtime_t *runtime) {
+    return audio_coproc ? p8p_coproc_status(audio_coproc, P8P_STATUS_MUSIC) :
+                          p8p_audio_music_pattern(runtime->audio);
+}
+
+static int audio_music_count(p8p_runtime_t *runtime) {
+    return audio_coproc ? p8p_coproc_status(audio_coproc, P8P_STATUS_MUSIC_COUNT) :
+                          p8p_audio_music_count(runtime->audio);
+}
+
+static int audio_music_ticks(p8p_runtime_t *runtime) {
+    return audio_coproc ? p8p_coproc_status(audio_coproc, P8P_STATUS_MUSIC_TICKS) :
+                          p8p_audio_music_ticks(runtime->audio);
+}
+
+static int audio_pcm_queued(p8p_runtime_t *runtime) {
+    return audio_coproc ? p8p_coproc_status(audio_coproc, P8P_STATUS_PCM_QUEUED) :
+                          p8p_audio_pcm_queued(runtime->audio);
+}
+
+static int audio_pcm_push(p8p_runtime_t *runtime, const uint8_t *samples,
+                          int count) {
+    return audio_coproc ? p8p_coproc_pcm_push(audio_coproc, samples, count) :
+                          p8p_audio_pcm_push(runtime->audio, samples, count);
+}
 
 struct p8p_runtime_state_header {
     uint8_t magic[8];
@@ -3070,7 +3143,7 @@ static int api_print(lua_State *lua) {
                 if (sfx_index < 100)
                     sfx_index = sfx_index * 10 + text[n + 1] - '0';
             if (digits && (n + 1 >= length || text[n + 1] <= ' '))
-                p8p_audio_sfx(runtime->audio, sfx_index, -1, 0, 0);
+                audio_sfx(runtime, sfx_index, -1, 0, 0);
             while (n + 1 < length && text[n + 1] > ' ')
                 ++n;
             if (n + 1 < length && text[n + 1] == ' ')
@@ -3158,7 +3231,7 @@ static int api_sfx(lua_State *lua) {
         index = 63;
     else if (index < -2)
         index = 0;
-    int channel = p8p_audio_sfx(active_runtime->audio, index,
+    int channel = audio_sfx(active_runtime, index,
                                 /* Only a missing channel means any channel. */
                                 arg_count(lua) < 2 ? -1 : arg_int(lua, 2, 0),
                                 arg_int(lua, 3, 0), arg_int(lua, 4, 0));
@@ -3167,7 +3240,7 @@ static int api_sfx(lua_State *lua) {
 }
 
 static int api_music(lua_State *lua) {
-    p8p_audio_music(active_runtime->audio,
+    audio_music(active_runtime,
                     arg_int(lua, 1, -1), arg_int(lua, 2, 0),
                     arg_int(lua, 3, 0));
     return 0;
@@ -3239,26 +3312,26 @@ static int api_stat(lua_State *lua) {
         push_int(lua, runtime->target_fps);
         break;
     case 16: case 17: case 18: case 19:
-        push_int(lua, p8p_audio_channel_sfx(runtime->audio, item - 16));
+        push_int(lua, audio_channel_sfx(runtime, item - 16));
         break;
     case 20: case 21: case 22: case 23:
-        push_int(lua, p8p_audio_channel_note(runtime->audio, item - 20));
+        push_int(lua, audio_channel_note(runtime, item - 20));
         break;
     case 24:
     case 54:
-        push_int(lua, p8p_audio_music_pattern(runtime->audio));
+        push_int(lua, audio_music_pattern(runtime));
         break;
     case 25:
     case 55:
-        push_int(lua, p8p_audio_music_count(runtime->audio));
+        push_int(lua, audio_music_count(runtime));
         break;
     case 26:
     case 56:
-        push_int(lua, p8p_audio_music_ticks(runtime->audio));
+        push_int(lua, audio_music_ticks(runtime));
         break;
     case 57:
         /* Music stays playing until a fade-out completes. */
-        lua_pushboolean(lua, p8p_audio_music_pattern(runtime->audio) >= 0);
+        lua_pushboolean(lua, audio_music_pattern(runtime) >= 0);
         break;
     case 28:
     case 30:
@@ -3317,13 +3390,13 @@ static int api_stat(lua_State *lua) {
         break;
     case 108:
         /* PCM samples still queued from serial(0x808). */
-        push_int(lua, p8p_audio_pcm_queued(runtime->audio));
+        push_int(lua, audio_pcm_queued(runtime));
         break;
     case 46: case 47: case 48: case 49:
-        push_int(lua, p8p_audio_channel_sfx(runtime->audio, item - 46));
+        push_int(lua, audio_channel_sfx(runtime, item - 46));
         break;
     case 50: case 51: case 52: case 53:
-        push_int(lua, p8p_audio_channel_note(runtime->audio, item - 50));
+        push_int(lua, audio_channel_note(runtime, item - 50));
         break;
     default:
         /* PICO-8 returns 0 for every other code, including unused ones. */
@@ -3529,7 +3602,7 @@ static int api_serial(lua_State *lua) {
             int chunk = length - processed;
             if (chunk > RAM_SIZE - address)
                 chunk = RAM_SIZE - address;
-            int queued = p8p_audio_pcm_push(runtime->audio,
+            int queued = audio_pcm_push(runtime,
                                             runtime->ram + address, chunk);
             processed += queued;
             if (queued < chunk)
@@ -4229,6 +4302,8 @@ extern "C" int p8p_runtime_load_context(p8p_runtime_t *runtime,
     draw_state_from_ram(runtime);
     ram_to_screen(runtime);
     p8p_audio_reset(runtime->audio, runtime->ram);
+    if (audio_coproc)
+        p8p_coproc_reset(audio_coproc, runtime->ram);
     runtime->error[0] = '\0';
     runtime->frame_count = 0;
     runtime->target_fps = 30;  /* until _set_fps or the main loop */
@@ -4609,9 +4684,13 @@ extern "C" int p8p_runtime_save_state(p8p_runtime_t *runtime, void **data,
     fixed = (p8p_runtime_fixed_state *)(output + sizeof(header));
     capture_fixed_state(runtime, fixed);
     memcpy(output, &header, sizeof(header));
-    if (p8p_audio_save_state(runtime->audio,
-                             output + sizeof(header) + sizeof(*fixed),
-                             audio_size) != 0) {
+    if ((audio_coproc ?
+         p8p_coproc_save_state(audio_coproc,
+                               output + sizeof(header) + sizeof(*fixed),
+                               audio_size) :
+         p8p_audio_save_state(runtime->audio,
+                              output + sizeof(header) + sizeof(*fixed),
+                              audio_size)) != 0) {
         free(output);
         lua_pop(runtime->lua, 1);
         return -6;
@@ -4706,8 +4785,11 @@ extern "C" int p8p_runtime_load_state(p8p_runtime_t *runtime,
     runtime->cart_halted = 0;
     runtime->restart_requested = 0;
     restore_fixed_state(runtime, fixed);
-    if (p8p_audio_load_state(runtime->audio, runtime->ram, audio,
-                             header.audio_size) != 0)
+    if ((audio_coproc ?
+         p8p_coproc_load_state(audio_coproc, runtime->ram, audio,
+                               header.audio_size) :
+         p8p_audio_load_state(runtime->audio, runtime->ram, audio,
+                              header.audio_size)) != 0)
         return -5;
     /* A frame suspended in flip() belongs to the pre-load state; start the
      * next frame afresh instead of resuming it. */
@@ -4804,6 +4886,13 @@ extern "C" const uint8_t *p8p_runtime_screen_palette(p8p_runtime_t *runtime) {
 extern "C" void p8p_runtime_audio_render(p8p_runtime_t *runtime,
                                           int16_t *stereo, size_t frames) {
     p8p_audio_render(runtime ? runtime->audio : NULL, stereo, frames);
+}
+
+/* With the coprocessor, once per main-loop pass: send it the sound RAM
+ * words and hardware registers the cart changed. */
+extern "C" void p8p_runtime_audio_sync(p8p_runtime_t *runtime) {
+    if (audio_coproc && runtime)
+        p8p_coproc_sync(audio_coproc, runtime->ram);
 }
 
 extern "C" void p8p_runtime_audio_skip(p8p_runtime_t *runtime, size_t frames) {

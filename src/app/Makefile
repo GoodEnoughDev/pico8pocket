@@ -25,9 +25,11 @@ SRCS := \
 	$(PROJECT_ROOT)/src/runtime/cart_png.c \
 	$(PROJECT_ROOT)/src/runtime/bbs.c \
 	$(PROJECT_ROOT)/src/runtime/audio.c \
+	$(PROJECT_ROOT)/src/runtime/audio_coproc.c \
 	$(PROJECT_ROOT)/src/runtime/display.c \
 	$(PROJECT_ROOT)/src/platform/openfpgaos/platform.c \
 	$(PROJECT_ROOT)/src/platform/openfpgaos/slot_read.c \
+	$(PROJECT_ROOT)/src/platform/openfpgaos/coproc_blob.c \
 	$(FAKE08_ROOT)/libs/miniz/miniz.c
 SRCS_CXX := \
 	$(PROJECT_ROOT)/src/runtime/runtime.cpp \
@@ -67,6 +69,17 @@ $(call sdk_app_object,$(PROJECT_ROOT)/src/runtime/bbs.c): \
 # The shared app/runtime interfaces also affect incremental Pocket builds.
 $(foreach source,$(SRCS) $(PROJECT_ROOT)/src/runtime/runtime.cpp,$(call sdk_app_object,$(source))): \
 	$(wildcard $(PROJECT_ROOT)/include/p8p/*.h)
+
+# Audio coprocessor firmware (src/coproc), embedded by coproc_blob.c.
+COPROC_OUT := $(OBJ_DIR)/coproc
+COPROC_BIN := $(COPROC_OUT)/coproc.bin
+$(COPROC_BIN): $(wildcard $(PROJECT_ROOT)/src/coproc/*) \
+		$(wildcard $(PROJECT_ROOT)/src/coproc/include/*) \
+		$(PROJECT_ROOT)/src/runtime/audio.c $(wildcard $(PROJECT_ROOT)/include/p8p/*.h)
+	$(PROJECT_ROOT)/src/coproc/build.sh $(CC) $(COPROC_OUT) $(PROJECT_ROOT)
+$(call sdk_app_object,$(PROJECT_ROOT)/src/platform/openfpgaos/coproc_blob.c): $(COPROC_BIN)
+$(call sdk_app_object,$(PROJECT_ROOT)/src/platform/openfpgaos/coproc_blob.c): \
+	CFLAGS += -fno-lto -DP8P_COPROC_BIN='"$(COPROC_BIN)"'
 
 $(Z8LUA_GENERATED_DIR)/%.cpp: $(Z8LUA_ROOT)/%.c
 	@mkdir -p $(dir $@)

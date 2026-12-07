@@ -1,6 +1,8 @@
 #include "p8p/platform.h"
 #include "p8p/display.h"
 #include "p8p/runtime.h"
+#include "p8p/audio_coproc.h"
+#include "p8p/audio_coproc_driver.h"
 
 #include "of.h"
 /* Save states need a runtime built from our openfpgaOS fork; the Diablo
@@ -33,6 +35,42 @@ static int native_video_unavailable;
 static unsigned audio_volume = 100;
 static int audio_paused;
 static int audio_gain_q15 = 32768;
+
+/* The PICO-8 bitstream's audio coprocessor (openfpgaCore p8audio) answers
+ * at 0x4B000000; other bitstreams read 0 there, so the ID check fails and
+ * sound stays on the CPU. */
+#define P8P_COPROC_BASE 0x4B000000u
+const uint8_t *p8p_coproc_firmware_data(size_t *size);
+static p8p_coproc_t *audio_coproc;
+static int coproc_gain_sent = -1;
+
+static uint32_t coproc_read(void *context, uint32_t offset) {
+    (void)context;
+    return *(volatile uint32_t *)(uintptr_t)(P8P_COPROC_BASE + offset);
+}
+
+static void coproc_write(void *context, uint32_t offset, uint32_t value) {
+    (void)context;
+    *(volatile uint32_t *)(uintptr_t)(P8P_COPROC_BASE + offset) = value;
+}
+
+static void open_audio_coproc(void) {
+    static const p8p_coproc_bus_t bus = {coproc_read, coproc_write, NULL};
+    size_t size;
+    const uint8_t *firmware = p8p_coproc_firmware_data(&size);
+    audio_coproc = p8p_coproc_open(&bus, firmware, size);
+    p8p_runtime_set_audio_coproc(audio_coproc);
+}
+
+/* Volume and the menu's pause, as the coprocessor's output gain.  The CPU
+ * path fades pause in and out; here it switches at once. */
+static void update_coproc_gain(void) {
+    int gain = audio_paused ? 0 : (int)(32768u * audio_volume / 100u);
+    if (gain != coproc_gain_sent) {
+        p8p_coproc_set_gain(audio_coproc, gain);
+        coproc_gain_sent = gain;
+    }
+}
 
 static const uint32_t pico8_palette[32] = {
     0x000000, 0x1d2b53, 0x7e2553, 0x008751,
@@ -159,6 +197,7 @@ int p8p_platform_init(void) {
     of_video_clear(0);
     of_audio_init();
     audio_ring_capacity = of_audio_free();
+    open_audio_coproc();
     return 0;
 }
 
@@ -268,6 +307,12 @@ void p8p_platform_audio_pump(p8p_runtime_t *runtime) {
     int free_frames;
     int queued_frames;
 
+    if (audio_coproc) {
+        /* The coprocessor makes the sound; pass on what the cart changed. */
+        p8p_runtime_audio_sync(runtime);
+        update_coproc_gain();
+        return;
+    }
     if (!runtime || audio_ring_capacity <= 0)
         return;
     update_audio_target();
@@ -335,6 +380,8 @@ void p8p_platform_audio_pump(p8p_runtime_t *runtime) {
 }
 
 int p8p_platform_audio_queued_frames(void) {
+    if (audio_coproc)
+        return 1 << 20;  /* the coprocessor never waits on the CPU */
     int queued_frames = audio_ring_capacity - of_audio_free();
     return queued_frames < 0 ? 0 : queued_frames;
 }

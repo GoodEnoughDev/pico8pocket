@@ -122,6 +122,10 @@ int main(void) {
      * those land in the sound RAM window. */
     uint8_t *ram = (uint8_t *)(uintptr_t)(P8P_COPROC_SOUND - P8P_COPROC_SOUND_PICO8);
     p8p_audio_t *audio = p8p_audio_create(ram);
+    if (!audio) {
+        STATUS[P8P_STATUS_BUSY] = -1;  /* out of RAM: never runs */
+        for (;;) {}
+    }
     p8p_audio_set_hw_registers(audio, hw_registers);
     uint32_t samples = 0;
     publish(audio, 0, 0);

@@ -88,6 +88,13 @@ const uint8_t *p8p_runtime_screen_palette(p8p_runtime_t *runtime);
 void p8p_runtime_audio_render(p8p_runtime_t *runtime, int16_t *stereo,
                               size_t frames);
 void p8p_runtime_audio_skip(p8p_runtime_t *runtime, size_t frames);
+/* Sound on the PICO-8 bitstream's audio coprocessor (audio_coproc.h): the
+ * platform hands over the opened coprocessor, or NULL for the CPU synth.
+ * With it, p8p_runtime_audio_sync replaces render/skip once per pass. */
+struct p8p_coproc;
+void p8p_runtime_set_audio_coproc(struct p8p_coproc *coproc);
+int p8p_runtime_audio_uses_coproc(void);
+void p8p_runtime_audio_sync(p8p_runtime_t *runtime);
 int p8p_runtime_save_state(p8p_runtime_t *runtime, void **data, size_t *size);
 int p8p_runtime_load_state(p8p_runtime_t *runtime, const void *data,
                            size_t size);

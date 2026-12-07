@@ -42,7 +42,7 @@ riscv64-unknown-elf-g++ $CXX -fno-lto -c "$P/src/runtime/palette_fast.cpp" -o "$
 riscv64-unknown-elf-g++ $CXX -fno-lto -c "$P/src/runtime/vm_delegate.cpp" -o "$OUT/obj/vm_delegate.o" &
 riscv64-unknown-elf-g++ $CXX -I"$OUT" "-DSETUP=\"$setup_escaped\"" -DWARM="$WARM" -DFRAMES="$FRAMES" \
     -c "$HERE/main.cpp" -o "$OUT/obj/main.o" &
-for n in audio cart cart_png; do
+for n in audio audio_coproc cart cart_png; do
     riscv64-unknown-elf-g++ $CXX -x c++ -c "$P/src/runtime/$n.c" -o "$OUT/obj/$n.o" &
 done
 riscv64-unknown-elf-gcc $COMMON -std=c11 -c "$P/.deps/fake-08/libs/miniz/miniz.c" -o "$OUT/obj/miniz.o" &
