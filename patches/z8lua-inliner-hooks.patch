@@ -5,7 +5,8 @@ include/p8p/vm_fasttext.h), OP_CALL counts calls of each Lua function down
 from 200 and hands a hot one to luaV_hotproto, which may rewrite its code.
 Proto keeps the replaced arrays for frames still running in them; the
 dispatch loop switches to the old icache for such a frame, and
-currentline tolerates its out-of-range pc.
+currentline tolerates its out-of-range pc. OP_EQ compares Lua functions
+inline, since every inlined call site's guard is one.
 
 --- a/lobject.h
 +++ b/lobject.h
@@ -74,7 +75,20 @@ currentline tolerates its out-of-range pc.
    /* main loop of interpreter */
    for (;;) {
      Instruction i = *(pc++);
-@@ -1155,8 +1167,16 @@
+@@ -1085,8 +1097,10 @@
+           eq = 0;
+         else if (ttisnumber(rb))
+           eq = luai_numeq(nvalue(rb), nvalue(rc));
+-        else if (ttisshrstring(rb))
+-          eq = rawtsvalue(rb) == rawtsvalue(rc);
++        else if (ttisshrstring(rb) || ttisLclosure(rb))
++          /* Pico8Pocket: Lua functions compare by identity; the inliner's
++             guards compare against one (vm_inline.cpp). */
++          eq = gcvalue(rb) == gcvalue(rc);
+         else if (ttisnil(rb))
+           eq = 1;
+         else if (ttisboolean(rb))
+@@ -1155,8 +1169,16 @@
            luaD_callcfast(L, ra, nresults);  /* light C function, no hooks */
            if (nresults >= 0) L->top = ci->top;  /* adjust results */
            base = ci->u.l.base;
