@@ -65,6 +65,7 @@ Z8LUA_PATCHES=(
     "$PROJECT_ROOT/patches/z8lua-inliner-hooks.patch"
     "$PROJECT_ROOT/patches/z8lua-tforcall.patch"
     "$PROJECT_ROOT/patches/z8lua-gettable-miss.patch"
+    "$PROJECT_ROOT/patches/z8lua-native.patch"
 )
 
 fetch_one() {

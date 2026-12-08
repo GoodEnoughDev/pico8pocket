@@ -29,6 +29,13 @@ void *p8p_lua_alloc(void *ud, void *pointer, size_t old_size, size_t new_size);
  * (src/runtime/vm_inline.cpp, patches/z8lua-inliner-hooks.patch). */
 #define P8P_INLINER 1
 
+/* Experimental: hot functions then get native code
+ * (src/runtime/vm_native.cpp, patches/z8lua-native.patch).  RV32 only;
+ * enabled by `make package NATIVE=1` or NATIVE=1 profile.sh. */
+#if defined(__riscv) && __riscv_xlen == 32 && defined(P8P_ENABLE_NATIVE)
+#define P8P_NATIVE 1
+#endif
+
 OF_FASTTEXT void luaV_execute(struct lua_State *lua);
 OF_FASTTEXT int luaD_precall(struct lua_State *lua, struct lua_TValue *function,
                              int result_count);

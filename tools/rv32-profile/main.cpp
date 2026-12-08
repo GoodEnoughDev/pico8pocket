@@ -15,6 +15,19 @@
 #include P8P_STR(P8P_EXPERIMENT)
 #endif
 
+// Native code (vm_native.cpp) lives in the heap, which the ELF maps without
+// execute permission: mprotect it (Linux syscall 226 under qemu-riscv32).
+// QEMU keeps translated code coherent with stores itself.
+extern "C" void p8p_platform_code_written(void *code, size_t size) {
+    unsigned long start = (unsigned long)code & ~4095ul;
+    unsigned long end = ((unsigned long)code + size + 4095ul) & ~4095ul;
+    register long a0 asm("a0") = (long)start;
+    register long a1 asm("a1") = (long)(end - start);
+    register long a2 asm("a2") = 7;  // PROT_READ | PROT_WRITE | PROT_EXEC
+    register long a7 asm("a7") = 226;
+    asm volatile("ecall" : "+r"(a0) : "r"(a1), "r"(a2), "r"(a7) : "memory");
+}
+
 extern "C" __attribute__((noinline)) void sim_marker(int phase) {
     static volatile int marker_phase;
     marker_phase = phase;

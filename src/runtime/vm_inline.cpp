@@ -834,7 +834,9 @@ struct Rewriter {
 namespace {
 void optimize(lua_State *L, LClosure *cl, int depth) {
     Proto *f = cl->p;
-    f->p8p_countdown = 0xffff;
+    // Functions flattened into a caller keep counting, so they can still get
+    // native code (vm_native.cpp) once they are hot themselves.
+    if (depth == 0) f->p8p_countdown = 0xffff;
     if (f->p8p_done) return;
     f->p8p_done = 1;
     if (f->sizelineinfo != f->sizecode) return;  // stripped debug info
@@ -918,6 +920,13 @@ void optimize(lua_State *L, LClosure *cl, int depth) {
 }  // namespace
 
 P8P_VM_COLD
+#ifdef P8P_NATIVE
+void p8p_native_compile(lua_State *L, Proto *f);  // vm_native.cpp
+#endif
+
 void luaV_hotproto(lua_State *L, LClosure *cl) {
     optimize(L, cl, 0);
+#ifdef P8P_NATIVE
+    p8p_native_compile(L, cl->p);
+#endif
 }

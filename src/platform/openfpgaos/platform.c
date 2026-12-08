@@ -5,6 +5,7 @@
 #include "p8p/audio_coproc_driver.h"
 
 #include "of.h"
+#include "of_cache.h"
 /* Save states need a runtime built from our openfpgaOS fork; the Diablo
  * runtime's SDK has no of_savestate.h and keeps the no-op fallbacks. */
 #if defined(__has_include)
@@ -180,6 +181,14 @@ static void declare_scaler_slots(void) {
     };
     (void)of_video_set_scaler_slots(slots, OF_VIDEO_SCALER_SLOTS);
 #endif
+}
+
+/* Native code (src/runtime/vm_native.cpp) was just written through the
+ * D-cache: write it back and drop stale I-cache lines before it runs. */
+void p8p_platform_code_written(void *code, size_t size) {
+    (void)code;
+    (void)size;
+    of_cache_flush();
 }
 
 int p8p_platform_init(void) {

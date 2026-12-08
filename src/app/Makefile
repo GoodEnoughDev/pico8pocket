@@ -37,12 +37,18 @@ SRCS_CXX := \
 	$(PROJECT_ROOT)/src/runtime/palette_fast.cpp \
 	$(PROJECT_ROOT)/src/runtime/vm_delegate.cpp \
 	$(PROJECT_ROOT)/src/runtime/vm_inline.cpp \
+	$(PROJECT_ROOT)/src/runtime/vm_native.cpp \
 	$(SDK_DIR)/of_cxxabi.cpp \
 	$(Z8LUA_GENERATED)
 
 # Test builds: make package PERF_LOG=1 logs timings to save slot 9.
 ifeq ($(PERF_LOG),1)
 CFLAGS += -DP8P_PERF_LOG
+endif
+# Experimental native code for hot Lua functions (vm_native.cpp).  Switching
+# it needs a full rebuild of the VM objects (touch include/p8p/vm_fasttext.h).
+ifeq ($(NATIVE),1)
+CXXFLAGS += -DP8P_ENABLE_NATIVE
 endif
 ifeq ($(NO_COPROC),1)
 CFLAGS += -DP8P_NO_COPROC
