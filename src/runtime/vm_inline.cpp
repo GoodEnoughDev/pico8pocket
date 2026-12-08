@@ -861,6 +861,34 @@ void optimize(lua_State *L, LClosure *cl, int depth) {
         f->linedefined, rw.sites, f->sizecode, cur.n);
     int tables = scalar_replace(f, cur, rw.k, rw.maxstack);
     DBG("  replaced %d tables\n", tables);
+#if defined(P8P_INLINE_DEBUG) && defined(P8P_INLINE_DUMP)
+    // INLINE_DUMP=<line> in profile.sh: list the rewritten code of the
+    // function defined at that line.
+    if (f->linedefined == P8P_INLINE_DUMP) {
+        for (int pc = 0; pc < cur.n; ++pc) {
+            Instruction in = cur.ins[pc];
+            OpCode op = GET_OPCODE(in);
+            printf("  %4d [%4d] %-9s %3d", pc, cur.line[pc], luaP_opnames[op], GETARG_A(in));
+            if (getOpMode(op) == iABC) {
+                int b = GETARG_B(in), c = GETARG_C(in);
+                printf(" %4d %4d", b, c);
+                for (int x = 0; x < 2; ++x) {
+                    int v = x ? c : b;
+                    if ((x ? getCMode(op) : getBMode(op)) == OpArgK && ISK(v & 0xff) &&
+                        INDEXK(v & 0xff) < rw.k.n && ttisstring(&rw.k.v[INDEXK(v & 0xff)]))
+                        printf(" \"%s\"", svalue(&rw.k.v[INDEXK(v & 0xff)]));
+                }
+            } else if (getOpMode(op) == iABx) {
+                printf(" %4d", GETARG_Bx(in));
+                if (op == OP_LOADK && ttisstring(&rw.k.v[GETARG_Bx(in)]))
+                    printf(" \"%s\"", svalue(&rw.k.v[GETARG_Bx(in)]));
+            } else {
+                printf(" %4d -> %d", GETARG_sBx(in), pc + 1 + GETARG_sBx(in));
+            }
+            printf("\n");
+        }
+    }
+#endif
     if (tables) any = true;
     if (!any || !cur.ok || rw.maxstack >= MAXSTACK) { cur.release(); free(rw.k.v); return; }
     // Commit: new constant, code, line and hint arrays; keep the old code.
