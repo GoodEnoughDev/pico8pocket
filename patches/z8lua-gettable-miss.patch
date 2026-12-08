@@ -1,0 +1,63 @@
+Follow __index tables directly after an inline table miss.
+
+OP_GETTABLE and OP_SELF call gettable_miss instead of luaV_gettable once
+the inline lookup has missed on a short-string key.  It returns nil at
+once for tables without __index and follows __index tables (class-style
+objects) without repeating the first lookup; __index functions and other
+keys still take luaV_gettable.
+
+--- a/lvm.c
++++ b/lvm.c
+@@ -227,6 +227,34 @@
+ 
+ 
+ /*
++** Pico8Pocket: OP_GETTABLE/OP_SELF after an inline miss.  The caller has
++** already looked a short-string key up in the table itself and found
++** nothing, so follow __index tables directly (objects whose methods and
++** defaults live in a class table) and return nil straight away when there
++** is no __index.  __index functions, other key types and non-tables take
++** luaV_gettable as before.  Out of BRAM: the call replaces luaV_gettable.
++*/
++static __attribute__((noinline))
++void gettable_miss (lua_State *L, const TValue *t, TValue *key, StkId val) {
++  if (ttistable(t) && ttisshrstring(key)) {
++    Table *h = hvalue(t);
++    int loop;
++    for (loop = 0; loop < MAXTAGLOOP; loop++) {
++      const TValue *tm = fasttm(L, h->metatable, TM_INDEX);
++      const TValue *res;
++      if (tm == NULL) { setnilvalue(val); return; }
++      if (!ttistable(tm)) break;
++      h = hvalue(tm);
++      res = luaH_getstr(h, rawtsvalue(key));
++      if (!ttisnil(res)) { setobj2s(L, val, res); return; }
++      t = tm;
++    }
++  }
++  luaV_gettable(L, t, key, val);
++}
++
++
++/*
+ ** Pico8Pocket: inline caches.  An instruction whose key is a constant short
+ ** string remembers the index of the hash node where it last found the key.
+ ** A hit is one node check: same interned key, non-nil value.  This holds
+@@ -961,7 +989,7 @@
+         const TValue *fast = cachedslot(table, RKC(i), ISK(GETARG_C(i)));
+         if (!fast && (encoded & (1 << 8))) fast = fastchain(L, table, RKC(i));
+         if (fast) { setobj2s(L, ra, fast); break; }
+-        Protect(luaV_gettable(L, table, RKC(i), ra));
++        Protect(gettable_miss(L, table, RKC(i), ra));
+         // When _ENV is overridden (e.g., in a for loop), lookups use OP_GETTABLE instead of OP_GETTABUP
+         // We need to check the sandbox fallback here as well
+         if ((encoded & (1 << 8)) && ttisnil(ra) &&
+@@ -1008,7 +1036,7 @@
+         const TValue *fast = cachedslot(rb, RKC(i), ISK(GETARG_C(i)));
+         setobjs2s(L, ra+1, rb);
+         if (fast) { setobj2s(L, ra, fast); break; }
+-        Protect(luaV_gettable(L, rb, RKC(i), ra));
++        Protect(gettable_miss(L, rb, RKC(i), ra));
+       )
+       vmcase(OP_ADD,
+         arith_op(luai_numadd, TM_ADD);

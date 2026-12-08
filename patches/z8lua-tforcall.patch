@@ -1,0 +1,35 @@
+Run dense all() steps without a call frame.
+
+OP_TFORCALL sends non-light C iterators to p8p_tforcall (runtime.cpp),
+which performs a dense all() step directly into the loop's result slots
+and otherwise calls luaD_call as before.  The VM change is a call swap,
+so luaV_execute's BRAM footprint stays the same.
+
+--- a/lvm.c
++++ b/lvm.c
+@@ -127,6 +127,13 @@
+ }
+ 
+ 
++#ifdef P8P_INLINER
++/* Runtime (src/runtime/runtime.cpp): runs all() iterator steps without a
++   call frame, else luaD_call.  Out of BRAM. */
++void p8p_tforcall (lua_State *L, StkId cb, int nresults);
++#endif
++
++
+ void luaV_gettable (lua_State *L, const TValue *t, TValue *key, StkId val) {
+   // PICO-8 0.2.5 changelog: sub(str,pos,pos) can be written as str[pos]
+   if (ttisstring(t)) {
+@@ -1321,7 +1328,11 @@
+           base = ci->u.l.base;
+         }
+         else
++#ifdef P8P_INLINER
++          Protect(p8p_tforcall(L, cb, GETARG_C(i)));
++#else
+           Protect(luaD_call(L, cb, GETARG_C(i), 1));
++#endif
+         L->top = ci->top;
+         i = *(pc++);  /* go to next instruction */
+         ra = RA(i);

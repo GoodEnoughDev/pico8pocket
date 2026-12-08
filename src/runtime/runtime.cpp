@@ -13,6 +13,7 @@
 #include <lgc.h>
 #include <ltable.h>
 #include <lvm.h>
+#include <ldo.h>
 
 #include <stddef.h>
 #include <stdint.h>
@@ -3700,6 +3701,52 @@ static int api_all_next(lua_State *lua) {
     ++lua->top;
     return 1;
 }
+
+#ifdef P8P_INLINER
+/** @brief OP_TFORCALL for non-light C iterators (patches/z8lua-tforcall.patch).
+ * A dense all() step is done here without a call frame: the same guards and
+ * updates as api_all_next, with the value written straight into the loop's
+ * result slots.  Everything else (other iterators, sparse or shrinking
+ * tables, call/return hooks) goes through luaD_call as before.
+ */
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+void p8p_tforcall(lua_State *lua, StkId cb, int nresults) {
+    if (ttisCclosure(cb) && clCvalue(cb)->f == api_all_next &&
+        !(lua->hookmask & (LUA_MASKCALL | LUA_MASKRET | LUA_MASKLINE))) {
+        CClosure *closure = clCvalue(cb);
+        TValue *table_value = &closure->upvalue[0];
+        if (ttistable(table_value)) {
+            Table *table = hvalue(table_value);
+            int index;
+            lua_number2int(index, nvalue(&closure->upvalue[1]));
+            unsigned int offset = static_cast<unsigned int>(index) - 1u;
+            unsigned int size = static_cast<unsigned int>(table->sizearray);
+            const TValue *slot = offset < size ? &table->array[offset] : NULL;
+            const TValue *previous = &closure->upvalue[2];
+            if (slot && ttistable(slot) && ttistable(previous) &&
+                hvalue(slot) == hvalue(previous)) {
+                ++offset;
+                ++index;
+                slot = offset < size ? &table->array[offset] : NULL;
+            }
+            if (slot && ttistable(slot)) {
+                profile_api(P8P_API_HELPER);
+                setnvalue(&closure->upvalue[1], cast_num(index));
+                setobj(lua, &closure->upvalue[2], slot);
+                luaC_barrier(lua, closure, slot);
+                setobj2s(lua, cb, slot);
+                for (int r = 1; r < nresults; ++r)
+                    setnilvalue(cb + r);
+                lua->top = cb + (nresults > 0 ? nresults : 1);
+                return;
+            }
+        }
+    }
+    luaD_call(lua, cb, nresults, 1);
+}
+#endif
 
 /** @brief Create all(t)'s iterator with table, index 1 and nil previous value.
  * Captures the supplied value (or nil) in three GC-rooted closure upvalues and
