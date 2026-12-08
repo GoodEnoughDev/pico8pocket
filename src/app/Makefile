@@ -71,6 +71,9 @@ CXXFLAGS += -D_GNU_SOURCE -DLUA_USE_LONGJMP -std=c++17 \
 # the many tiny VM/fixed-point helpers across translation units.
 CFLAGS += -O3 -flto -fomit-frame-pointer
 CXXFLAGS += -O3 -flto -fomit-frame-pointer -fwrapv
+# Keep the interpreter's per-handler dispatch jumps separate
+# (patches/z8lua-threaded-dispatch.patch).
+CXXFLAGS += -fno-crossjumping
 # LTO's final code-generation step also needs per-function sections so the
 # project linker policy can select individual functions.
 LDFLAGS += -flto -ffunction-sections -fdata-sections

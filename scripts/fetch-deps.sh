@@ -66,6 +66,7 @@ Z8LUA_PATCHES=(
     "$PROJECT_ROOT/patches/z8lua-tforcall.patch"
     "$PROJECT_ROOT/patches/z8lua-gettable-miss.patch"
     "$PROJECT_ROOT/patches/z8lua-native.patch"
+    "$PROJECT_ROOT/patches/z8lua-threaded-dispatch.patch"
 )
 
 fetch_one() {

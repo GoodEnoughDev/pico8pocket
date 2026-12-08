@@ -29,7 +29,7 @@ PY
 ARCH="-march=rv32imafc -mabi=ilp32f"
 SPECS="--specs=picolibc.specs"
 COMMON="$ARCH $SPECS -O3 -g -flto -fomit-frame-pointer -ffunction-sections -fdata-sections -falign-functions=64 -falign-loops=64 -fno-tree-loop-distribute-patterns -D_GNU_SOURCE -w -I$P/include -I$P/.deps/openfpgaos-sdk/src/sdk/include -I$P/.deps/fake-08/libs/miniz -DP8P_RUNTIME_DEBUG ${OPHIST:+-DP8P_OPHIST} ${AUDIO:+-DP8P_PROFILE_AUDIO} ${EXPERIMENT:+-DP8P_EXPERIMENT=experiment_$EXPERIMENT.inc} ${INLINE_DEBUG:+-DP8P_INLINE_DEBUG} ${INLINE_DUMP:+-DP8P_INLINE_DUMP=$INLINE_DUMP} ${NATIVE:+-DP8P_ENABLE_NATIVE} -include $HERE/types_fix.h"
-CXX="$COMMON -fwrapv -DLUA_USE_LONGJMP -std=c++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics -include $P/include/p8p/vm_fasttext.h -I$Z -I$P/src/compat/cxx"
+CXX="$COMMON -fwrapv -fno-crossjumping -DLUA_USE_LONGJMP -std=c++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics -include $P/include/p8p/vm_fasttext.h -I$Z -I$P/src/compat/cxx"
 setup_escaped="$(printf '%s' "$SETUP" | sed 's/\\/\\\\/g; s/"/\\"/g')"
 rm -f "$OUT"/obj/*.o
 {
