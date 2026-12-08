@@ -81,10 +81,10 @@ if [[ -f "$PLUGIN_INC/qemu-plugin.h" ]]; then
         "$HERE/p8prof.c" -o "$OUT/p8prof.so"
     # PCOUNT=SYMBOL also writes per-address counts for that function to
     # $OUT/pcnt.txt and per-source-line totals per frame to $OUT/lines.txt.
-    EXTRA=""
+    EXTRA="${ICACHE_KB:+,icache=$ICACHE_KB}"
     if [[ -n "${PCOUNT:-}" ]]; then
         read -r PLO PSZ < <(awk -v s="$PCOUNT" '$3==s{print $1, $2; exit}' "$B.syms")
-        EXTRA=",plo=$PLO,phi=$(printf '%x' $((16#$PLO + 16#$PSZ))),pcnt=$OUT/pcnt.txt"
+        EXTRA="$EXTRA,plo=$PLO,phi=$(printf '%x' $((16#$PLO + 16#$PSZ))),pcnt=$OUT/pcnt.txt"
     fi
     "$QEMU" -plugin "$OUT/p8prof.so,marker=$M,lo=$LO,hi=$HI,syms=$B.syms,out=$OUT/report.txt$EXTRA" \
         "$B" > /dev/null
