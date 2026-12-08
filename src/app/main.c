@@ -230,9 +230,12 @@ static void set_diagnostics(p8p_runtime_t *runtime, int *visible,
     *visible = enabled != 0;
     memset(profile, 0, sizeof(*profile));
     *average_instructions = 0;
+#ifdef P8P_PERF_LOG
+    enabled = 1;  /* the perf log needs update/draw timings at all times */
+#endif
     p8p_runtime_set_profile_hook(runtime,
-        *visible ? runtime_profile_event : NULL,
-        *visible ? profile : NULL);
+        enabled ? runtime_profile_event : NULL,
+        enabled ? profile : NULL);
 }
 
 typedef struct input_latch {
@@ -975,6 +978,9 @@ int main(int argc, char **argv) {
                 p8p_perf_log_start(now);
                 log_started = 1;
             }
+            /* Cheap (two stores); re-arming every frame covers cart reloads. */
+            p8p_runtime_set_profile_hook(runtime, runtime_profile_event,
+                                         &runtime_profile);
             if (logical > (unsigned)target_fps)
                 logical = (unsigned)target_fps;
             sample.target_fps = target_fps;
