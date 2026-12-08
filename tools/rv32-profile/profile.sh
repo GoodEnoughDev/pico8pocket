@@ -81,7 +81,7 @@ if [[ -f "$PLUGIN_INC/qemu-plugin.h" ]]; then
         "$HERE/p8prof.c" -o "$OUT/p8prof.so"
     # PCOUNT=SYMBOL also writes per-address counts for that function to
     # $OUT/pcnt.txt and per-source-line totals per frame to $OUT/lines.txt.
-    EXTRA="${ICACHE_KB:+,icache=$ICACHE_KB}"
+    EXTRA="${ICACHE_KB:+,icache=$ICACHE_KB}${BP_BTB:+,btb=$BP_BTB}${BP_GSHARE:+,gshare=$BP_GSHARE}${BP_HIST:+,hist=$BP_HIST}${BP_RAS:+,ras=$BP_RAS}"
     if [[ -n "${PCOUNT:-}" ]]; then
         read -r PLO PSZ < <(awk -v s="$PCOUNT" '$3==s{print $1, $2; exit}' "$B.syms")
         EXTRA="$EXTRA,plo=$PLO,phi=$(printf '%x' $((16#$PLO + 16#$PSZ))),pcnt=$OUT/pcnt.txt"
@@ -102,6 +102,7 @@ echo "Per frame over $FRAMES frames (after $WARM warm-up frames):"
 awk -v f="$FRAMES" '
     /^fetches/ { printf "  RV32 instructions: %d (BRAM %d)\n", $2/f, $4/f }
     /-way misses/ { printf "  I-cache %s misses: %d\n", $1, $3/f }
+    /^branch-model/ { sub(/^branch-model /, ""); print "  Branch model (whole window): " $0 }
 ' "$OUT/report.txt"
 echo "Top functions (instructions per frame):"
 awk -v f="$FRAMES" '$2=="fetch" { printf "%9d  %s\n", $1/f, $5 }' "$OUT/report.txt" |
