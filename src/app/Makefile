@@ -50,6 +50,11 @@ endif
 ifeq ($(NATIVE),1)
 CXXFLAGS += -DP8P_ENABLE_NATIVE
 endif
+# Hardware performance counters in the perf log (needs openfpgaCore's p8
+# CPU built with --performance-counters; traps on other bitstreams).
+ifeq ($(PERF_COUNTERS),1)
+CFLAGS += -DP8P_PERF_COUNTERS
+endif
 ifeq ($(NO_COPROC),1)
 CFLAGS += -DP8P_NO_COPROC
 endif

@@ -876,8 +876,15 @@ int main(int argc, char **argv) {
                     drew_game_frame = 0;
                 }
             }
-            if (p8p_runtime_step_with_draw(runtime, buttons,
-                                           drew_game_frame) != 0) {
+#ifdef P8P_PERF_LOG
+            p8p_perf_counters_begin();
+#endif
+            int step_failed = p8p_runtime_step_with_draw(runtime, buttons,
+                                                         drew_game_frame);
+#ifdef P8P_PERF_LOG
+            p8p_perf_counters_end();
+#endif
+            if (step_failed != 0) {
                 printf("pico8pocket: runtime error: %s\n",
                        p8p_runtime_error(runtime));
                 running = 0;
