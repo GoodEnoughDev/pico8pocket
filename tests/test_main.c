@@ -172,6 +172,9 @@ static void test_render_scheduler(void) {
     CHECK(p8p_render_divisor_for_load(60, 21000, 2500, 3000, 3000) == 2);
     /* An unskipped frame still keeps the margin of the 60 Hz budget. */
     CHECK(p8p_render_divisor_for_load(60, 11000, 2000, 2500, 2000) == 2);
+    /* Bunny Survivor swarm: R2 is only ~23% faster than R1, so keep every
+     * drawn frame (R1 23 visible fps vs R2 13). */
+    CHECK(p8p_render_divisor_for_load(60, 39000, 30000, 400, 2500) == 1);
     /* 30 Hz carts may skip at most every other draw. */
     CHECK(p8p_render_divisor_for_load(30, 45000, 15000, 5000, 3000) == 2);
 }

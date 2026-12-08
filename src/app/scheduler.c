@@ -31,14 +31,16 @@ int p8p_render_divisor_for_load(int target_fps, uint32_t full_frame_us,
      * visible rate.  BAS Escape spends almost all of its frame in _update and
      * gains very little from rendering one frame in four; UFO's draw pass
      * dominates, so a larger divisor still protects game speed.  Take the
-     * lowest divisor within a fifth of the fastest achievable step. */
+     * lowest divisor within 30% of the fastest achievable step.  At a
+     * fifth, Bunny Survivor's swarms (update ~30 ms, draw ~9 ms) picked
+     * R2: 13% more game speed for half the visible frames. */
     uint32_t fastest_us = fixed_us +
         (render_us + (uint32_t)maximum_divisor - 1u) /
         (uint32_t)maximum_divisor;
     for (int divisor = 1; divisor < maximum_divisor; ++divisor) {
         uint32_t estimated_us = fixed_us +
             (render_us + (uint32_t)divisor - 1u) / (uint32_t)divisor;
-        if ((uint64_t)estimated_us * 100u <= (uint64_t)fastest_us * 120u)
+        if ((uint64_t)estimated_us * 100u <= (uint64_t)fastest_us * 130u)
             return divisor;
     }
     return maximum_divisor;
