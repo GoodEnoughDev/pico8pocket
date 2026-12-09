@@ -14,8 +14,11 @@ static long sys3(long n, long a, long b, long c) { register long a0 asm("a0") = 
  * RAM at 0x80000000 and its peripheral emulator (console) at 0x10000000;
  * the run ends when the CPU reaches 'pass' (or 'fail' on a trap). */
 #define VEXII_PUTC (*(volatile unsigned *)0x10000000)
-__attribute__((noinline, used)) void pass(void) { for (;;) {} }
-__attribute__((noinline, used)) void fail(void) { for (;;) {} }
+/* Writing 0x10000090 ends the run (a case added to the test bench copy's
+ * PeripheralEmulator, so it can run without its slow commit probe);
+ * 0x10000080 is its failure address. */
+__attribute__((noinline, used)) void pass(void) { *(volatile unsigned *)0x10000090 = 0; for (;;) {} }
+__attribute__((noinline, used)) void fail(void) { *(volatile unsigned *)0x10000080 = 0; for (;;) {} }
 static void put_str(const char *s) { while (*s) VEXII_PUTC = (unsigned char)*s++; }
 static void put_hex(unsigned v) { for (int i = 28; i >= 0; i -= 4) VEXII_PUTC = "0123456789abcdef"[(v >> i) & 15]; }
 __attribute__((aligned(4), used)) static void trap(void) {
