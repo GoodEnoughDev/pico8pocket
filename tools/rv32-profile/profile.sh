@@ -45,9 +45,16 @@ if [[ -n "${STATE_OUT:-}" ]]; then
 fi
 ARCH="-march=rv32imafc -mabi=ilp32f"
 SPECS="--specs=picolibc.specs"
-COMMON="$ARCH $SPECS -O3 -g -flto -fomit-frame-pointer -ffunction-sections -fdata-sections -falign-functions=64 -falign-loops=64 -fno-tree-loop-distribute-patterns -D_GNU_SOURCE -w -I$P/include -I$P/.deps/openfpgaos-sdk/src/sdk/include -I$P/.deps/fake-08/libs/miniz -DP8P_RUNTIME_DEBUG ${OPHIST:+-DP8P_OPHIST} ${AUDIO:+-DP8P_PROFILE_AUDIO} ${EXPERIMENT:+-DP8P_EXPERIMENT=experiment_$EXPERIMENT.inc} ${INLINE_DEBUG:+-DP8P_INLINE_DEBUG} ${INLINE_DUMP:+-DP8P_INLINE_DUMP=$INLINE_DUMP} ${NATIVE:+-DP8P_ENABLE_NATIVE} -include $HERE/types_fix.h"
+COMMON="$ARCH $SPECS -O3 -g -flto -fomit-frame-pointer -ffunction-sections -fdata-sections -falign-functions=64 -falign-loops=64 -fno-tree-loop-distribute-patterns -D_GNU_SOURCE -w -I$P/include -I$P/.deps/openfpgaos-sdk/src/sdk/include -I$P/.deps/fake-08/libs/miniz -DP8P_RUNTIME_DEBUG ${OPHIST:+-DP8P_OPHIST} ${AUDIO:+-DP8P_PROFILE_AUDIO} ${EXPERIMENT:+-DP8P_EXPERIMENT=experiment_$EXPERIMENT.inc} ${INLINE_DEBUG:+-DP8P_INLINE_DEBUG} ${INLINE_DUMP:+-DP8P_INLINE_DUMP=$INLINE_DUMP} ${NATIVE:+-DP8P_ENABLE_NATIVE} ${VEXII:+-DP8P_VEXII_SIM} -include $HERE/types_fix.h"
 CXX="$COMMON -fwrapv -fno-crossjumping -DLUA_USE_LONGJMP -std=c++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics -include $P/include/p8p/vm_fasttext.h -I$Z -I$P/src/compat/cxx"
 setup_escaped="$(printf '%s' "$SETUP" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+# QEMU: code at 0x10000000, data at 0x20000000.  VEXII: the test bench's
+# cached RAM at 0x80000000 (64 MB, like the Pocket's SDRAM window).
+if [[ -n "${VEXII:-}" ]]; then
+    LAYOUT="-Wl,--defsym=__flash=0x80000000 -Wl,--defsym=__flash_size=0x00800000 -Wl,--defsym=__ram=0x80800000 -Wl,--defsym=__ram_size=0x03800000"
+else
+    LAYOUT="-Wl,--defsym=__flash=0x10000000 -Wl,--defsym=__flash_size=0x01000000 -Wl,--defsym=__ram=0x20000000 -Wl,--defsym=__ram_size=0x08000000"
+fi
 rm -f "$OUT"/obj/*.o
 {
 for n in eris lapi lauxlib lbaselib lcode lcorolib lctype ldblib ldebug ldo ldump lfunc lgc linit llex lmem lobject lopcodes lparser lpico8lib lstate lstring lstrlib ltable ltablib ltm lundump lvm lzio; do
@@ -65,16 +72,20 @@ for n in audio audio_coproc cart cart_png; do
     riscv64-unknown-elf-g++ $CXX -x c++ -c "$P/src/runtime/$n.c" -o "$OUT/obj/$n.o" &
 done
 riscv64-unknown-elf-gcc $COMMON -std=c11 -c "$P/.deps/fake-08/libs/miniz/miniz.c" -o "$OUT/obj/miniz.o" &
-riscv64-unknown-elf-gcc $ARCH $SPECS -O2 -c "$HERE/start.c" -o "$OUT/obj/start.o" &
+riscv64-unknown-elf-gcc $ARCH $SPECS -O2 ${VEXII:+-DP8P_VEXII_SIM} -c "$HERE/start.c" -o "$OUT/obj/start.o" &
 wait
 riscv64-unknown-elf-g++ $ARCH $SPECS -O3 -flto -nostartfiles -nostdlib++ -Wl,--no-relax -Wl,--gc-sections \
-    -Wl,--defsym=__flash=0x10000000 -Wl,--defsym=__flash_size=0x01000000 \
-    -Wl,--defsym=__ram=0x20000000 -Wl,--defsym=__ram_size=0x08000000 \
+    $LAYOUT \
     -Wl,--defsym=__stack_size=0x100000 "$OUT"/obj/*.o -lm -lc -lgcc -o "$OUT/sim"
 cc -O2 -o "$OUT/icsim" "$HERE/icsim.c"
 } 2> "$OUT/build.log" || { cat "$OUT/build.log" >&2; exit 1; }
 [[ -x "$OUT/sim" ]] || { cat "$OUT/build.log" >&2; exit 1; }
 B="$OUT/sim"
+# VEXII=1 builds the program for VexiiRiscv's Verilator test bench
+# (tools/rv32-profile/vexii-sim.sh runs it) instead of running QEMU: all of
+# it in the p8 CPU's cached SDRAM window, console and exit through the test
+# bench, counters printed per frame.
+if [[ -n "${VEXII:-}" ]]; then echo "vexii program: $B"; exit 0; fi
 # EXPERIMENT=name compiles tools/rv32-profile/experiment_<name>.inc into the
 # harness; it installs C replacements for cart functions after load.
 # AUDIO=1 also renders each frame's 1600 stereo samples (48 kHz, 30 fps).

@@ -57,10 +57,42 @@ static void write_state(p8p_runtime_t *rt) {
 }
 #endif
 
+#ifdef P8P_VEXII_SIM
+// Hardware counters of the simulated CPU, as pico8pocket's perf log reads
+// them on the Pocket (src/app/perf_log.c): cycles, instructions, then
+// mhpmcounter3..10 = branches, mispredictions, front/back-end stall cycles,
+// I-cache misses and wait cycles, D-cache load misses and wait cycles.
+#define CSR_READ(n) ({ uint32_t v_; asm volatile("csrr %0, " #n : "=r"(v_)); v_; })
+#define CSR_WRITE(n, v) asm volatile("csrw " #n ", %0" :: "r"(v))
+static uint32_t counters_at[10];
+static void read_counters(uint32_t c[10]) {
+    c[0] = CSR_READ(0xB00); c[1] = CSR_READ(0xB02); c[2] = CSR_READ(0xB03);
+    c[3] = CSR_READ(0xB04); c[4] = CSR_READ(0xB05); c[5] = CSR_READ(0xB06);
+    c[6] = CSR_READ(0xB07); c[7] = CSR_READ(0xB08); c[8] = CSR_READ(0xB09);
+    c[9] = CSR_READ(0xB0A);
+}
+static void setup_counters() {
+    CSR_WRITE(0x323, 0x01u); CSR_WRITE(0x324, 0x02u); CSR_WRITE(0x325, 0x04u);
+    CSR_WRITE(0x326, 0x05u); CSR_WRITE(0x327, 0x11u); CSR_WRITE(0x328, 0x12u);
+    CSR_WRITE(0x329, 0x19u); CSR_WRITE(0x32A, 0x1Au); CSR_WRITE(0x320, 0u);
+}
+#endif
+
 extern "C" __attribute__((noinline)) void sim_marker(int phase) {
     static volatile int marker_phase;
     marker_phase = phase;
     asm volatile("" ::: "memory");
+#ifdef P8P_VEXII_SIM
+    if (phase == 1) { read_counters(counters_at); return; }
+    uint32_t now[10];
+    read_counters(now);
+    static const char *const names[10] = {
+        "cycles", "instructions", "branches", "branch_misses", "frontend_stall_cycles",
+        "backend_stall_cycles", "icache_misses", "icache_wait_cycles",
+        "dcache_load_misses", "dcache_wait_cycles"};
+    for (int j = 0; j < 10; ++j)
+        printf("counter %s %lu\n", names[j], (unsigned long)((now[j] - counters_at[j]) / FRAMES));
+#endif
 }
 
 #ifdef P8P_OPHIST
@@ -86,6 +118,9 @@ static void step(p8p_runtime_t *rt) { p8p_runtime_step(rt, 0); }
 #endif
 
 int main() {
+#ifdef P8P_VEXII_SIM
+    setup_counters();
+#endif
     p8p_cart_t cart = {};
     int failed = memcmp(cart_data, "\x89PNG", 4) == 0 ?
         p8p_cart_load_png_memory(cart_data, cart_data_len, &cart) :
