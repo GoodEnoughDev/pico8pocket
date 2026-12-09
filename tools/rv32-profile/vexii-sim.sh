@@ -23,5 +23,5 @@ W="${VEXII_SIM_DIR:-$HOME/pocket-pico8/vexii-sim}"
 FLAGS="$(cat "$W/cpu-flags")"
 cd "$W/VexiiRiscv"
 sbt -Dsbt.server.forcestart=true --batch "runMain vexiiriscv.tester.TestBench $FLAGS \
-    --reset-vector=2147483648 --load-elf $ELF --no-rvls-check --no-probe --no-stdin \
-    --memory-latency $LATENCY"
+    --reset-vector=2147483648 --load-elf $ELF --no-rvls-check --no-stdin \
+    --memory-latency $LATENCY ${VEXII_SIM_ARGS:-}"

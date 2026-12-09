@@ -10,10 +10,10 @@ extern int main(void);
 static long sys3(long n, long a, long b, long c) { register long a0 asm("a0") = a, a1 asm("a1") = b, a2 asm("a2") = c, a7 asm("a7") = n; asm volatile("ecall" : "+r"(a0) : "r"(a1), "r"(a2), "r"(a7) : "memory"); return a0; }
 #endif
 #ifdef P8P_VEXII_SIM
-/* VexiiRiscv's Verilator test bench (vexii-sim.sh): console at its
-XX
+/* VexiiRiscv's Verilator test bench (vexii-sim.sh): its memory map puts
+ * RAM at 0x80000000 and its peripheral emulator (console) at 0x10000000;
  * the run ends when the CPU reaches 'pass' (or 'fail' on a trap). */
-#define VEXII_PUTC (*(volatile unsigned *)0x20000000)
+#define VEXII_PUTC (*(volatile unsigned *)0x10000000)
 __attribute__((noinline, used)) void pass(void) { for (;;) {} }
 __attribute__((noinline, used)) void fail(void) { for (;;) {} }
 static void put_str(const char *s) { while (*s) VEXII_PUTC = (unsigned char)*s++; }
@@ -40,9 +40,8 @@ void start_c(void) {
     asm volatile("csrw mtvec, %0" :: "r"(trap));
     /* Enable the FPU (mstatus.FS = initial). */
     asm volatile("li t0, 0x2000; csrs mstatus, t0" ::: "t0");
-    /* The test bench loads segments at their load addresses: copy .data. */
-    extern char __data_source[], __data_start[], __data_end[];
-    for (char *d = __data_start, *s = __data_source; d < __data_end;) *d++ = *s++;
+    /* The test bench loads each segment at its virtual address, so .data is
+     * already in place (copying from its load address would clobber it). */
 #endif
     for (volatile char *b = __bss_start; b < sim_stack; ++b) *b = 0; _set_tls(__tls_base); __libc_init_array(); exit(main());
 }
