@@ -26,6 +26,23 @@ with open(sys.argv[2], "w") as out:
     out.write(",".join(str(b) for b in data))
     out.write("};\nstatic const unsigned cart_data_len = %d;\n" % len(data))
 PY
+# STATE_IN=file starts from a save state (written by STATE_OUT=file, which
+# saves one after the warm-up frames): skips the long build-up to a wave.
+STATE_FLAGS=""
+if [[ -n "${STATE_IN:-}" ]]; then
+    python3 -I - "$(realpath "$STATE_IN")" "$OUT/state_data.h" <<'PY'
+import sys
+data = open(sys.argv[1], "rb").read()
+with open(sys.argv[2], "w") as out:
+    out.write("static const unsigned char state_data[] = {")
+    out.write(",".join(str(b) for b in data))
+    out.write("};\nstatic const unsigned state_data_len = %d;\n" % len(data))
+PY
+    STATE_FLAGS="-DP8P_STATE_IN"
+fi
+if [[ -n "${STATE_OUT:-}" ]]; then
+    STATE_FLAGS="$STATE_FLAGS -DP8P_STATE_OUT=\"$(realpath -m "$STATE_OUT")\""
+fi
 ARCH="-march=rv32imafc -mabi=ilp32f"
 SPECS="--specs=picolibc.specs"
 COMMON="$ARCH $SPECS -O3 -g -flto -fomit-frame-pointer -ffunction-sections -fdata-sections -falign-functions=64 -falign-loops=64 -fno-tree-loop-distribute-patterns -D_GNU_SOURCE -w -I$P/include -I$P/.deps/openfpgaos-sdk/src/sdk/include -I$P/.deps/fake-08/libs/miniz -DP8P_RUNTIME_DEBUG ${OPHIST:+-DP8P_OPHIST} ${AUDIO:+-DP8P_PROFILE_AUDIO} ${EXPERIMENT:+-DP8P_EXPERIMENT=experiment_$EXPERIMENT.inc} ${INLINE_DEBUG:+-DP8P_INLINE_DEBUG} ${INLINE_DUMP:+-DP8P_INLINE_DUMP=$INLINE_DUMP} ${NATIVE:+-DP8P_ENABLE_NATIVE} -include $HERE/types_fix.h"
@@ -42,7 +59,7 @@ riscv64-unknown-elf-g++ $CXX -fno-lto -c "$P/src/runtime/palette_fast.cpp" -o "$
 riscv64-unknown-elf-g++ $CXX -fno-lto -c "$P/src/runtime/vm_delegate.cpp" -o "$OUT/obj/vm_delegate.o" &
 riscv64-unknown-elf-g++ $CXX -fno-lto -c "$P/src/runtime/vm_inline.cpp" -o "$OUT/obj/vm_inline.o" &
 riscv64-unknown-elf-g++ $CXX -fno-lto -c "$P/src/runtime/vm_native.cpp" -o "$OUT/obj/vm_native.o" &
-riscv64-unknown-elf-g++ $CXX -I"$OUT" "-DSETUP=\"$setup_escaped\"" -DWARM="$WARM" -DFRAMES="$FRAMES" \
+riscv64-unknown-elf-g++ $CXX -I"$OUT" "-DSETUP=\"$setup_escaped\"" -DWARM="$WARM" -DFRAMES="$FRAMES" $STATE_FLAGS \
     -c "$HERE/main.cpp" -o "$OUT/obj/main.o" &
 for n in audio audio_coproc cart cart_png; do
     riscv64-unknown-elf-g++ $CXX -x c++ -c "$P/src/runtime/$n.c" -o "$OUT/obj/$n.o" &

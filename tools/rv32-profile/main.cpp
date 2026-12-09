@@ -4,7 +4,11 @@
 #include "p8p/runtime.h"
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include "cart_data.h"
+#ifdef P8P_STATE_IN
+#include "state_data.h"  // STATE_IN=file: start from a saved state
+#endif
 #ifdef P8P_EXPERIMENT
 #include <lua.h>
 #include <lauxlib.h>
@@ -27,6 +31,31 @@ extern "C" void p8p_platform_code_written(void *code, size_t size) {
     register long a7 asm("a7") = 226;
     asm volatile("ecall" : "+r"(a0) : "r"(a1), "r"(a2), "r"(a7) : "memory");
 }
+
+#ifdef P8P_STATE_OUT
+// STATE_OUT=file: write a save state after the warm-up frames (Linux
+// syscalls under qemu-riscv32: openat, write, close).
+static long sys4(long n, long a, long b, long c, long d) {
+    register long a0 asm("a0") = a, a1 asm("a1") = b, a2 asm("a2") = c,
+                  a3 asm("a3") = d, a7 asm("a7") = n;
+    asm volatile("ecall" : "+r"(a0) : "r"(a1), "r"(a2), "r"(a3), "r"(a7) : "memory");
+    return a0;
+}
+static void write_state(p8p_runtime_t *rt) {
+    void *data = 0; size_t size = 0;
+    if (p8p_runtime_save_state(rt, &data, &size) != 0) { puts(p8p_runtime_error(rt)); return; }
+    long fd = sys4(56, -100, (long)P8P_STATE_OUT, 0x241, 0644);  // O_WRONLY|O_CREAT|O_TRUNC
+    if (fd < 0) { puts("state file open failed"); return; }
+    for (size_t done = 0; done < size;) {
+        long n = sys4(64, fd, (long)((const char *)data + done), (long)(size - done), 0);
+        if (n <= 0) { puts("state file write failed"); break; }
+        done += (size_t)n;
+    }
+    sys4(57, fd, 0, 0, 0);
+    printf("state saved: %lu bytes\n", (unsigned long)size);
+    free(data);
+}
+#endif
 
 extern "C" __attribute__((noinline)) void sim_marker(int phase) {
     static volatile int marker_phase;
@@ -70,10 +99,20 @@ int main() {
         return 4;
     }
     if (SETUP[0]) printf("setup returned %d\n", value);
+#ifdef P8P_STATE_IN
+    if (int rc = p8p_runtime_load_state(rt, state_data, state_data_len)) {
+        printf("state load failed (%d): %s\n", rc, p8p_runtime_error(rt));
+        return 5;
+    }
+    puts("state loaded");
+#endif
 #ifdef P8P_EXPERIMENT
     install_experiment(rt);
 #endif
     for (int f = 0; f < WARM; ++f) step(rt);
+#ifdef P8P_STATE_OUT
+    write_state(rt);
+#endif
     sim_marker(1);
 #ifdef P8P_OPHIST
     memcpy(hist0, p8p_ophist, sizeof hist0);
